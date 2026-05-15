@@ -1,0 +1,3822 @@
+% Chinese translation of arXiv:2412.06264v1, Flow Matching Guide and Code.
+% Generated from the authors' arXiv TeX source; math, code, labels, and citations are preserved.
+% Typesetting requires a Chinese-capable TeX setup; this repository has not
+% committed a generated PDF.
+\documentclass{fairmeta}
+
+
+
+
+\usepackage{amsmath}
+\usepackage{enumerate} 
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsfonts}
+\usepackage{amsthm}
+\usepackage{newtxtt}
+\usepackage{algorithm}
+\usepackage{cleveref}
+\usepackage{diagbox} 
+\usepackage{colortbl}
+\usepackage{nicematrix}
+\usepackage{subcaption}
+
+
+\usepackage[frozencache,cachedir=.]{minted}
+
+\usepackage{tcolorbox}
+\usepackage[framemethod=tikz]{mdframed}
+\usepackage{amssymb}
+\usepackage{xspace}
+\usepackage{wrapfig}
+\usepackage{adjustbox}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{mathtools}
+
+
+\usepackage{tikz}
+\usetikzlibrary{positioning, calc}
+\usetikzlibrary{decorations.pathmorphing}
+
+\usepackage{silence}
+\makeatletter
+\patchcmd{\wrong@fontshape}{\@gobbletwo}{}{}{}
+\makeatother
+\WarningFilter{latexfont}{Font shape}
+\WarningFilter{latexfont}{Some font}
+
+
+\input{math_commands}
+\newcommand{\highlight}[1]{{\color{metablue} \textbf{#1}}}
+\newmdenv[backgroundcolor=metabg, roundcorner=5pt, skipabove=7pt, linewidth=0pt, innertopmargin=4pt]{myframe}
+\newcommand{ \metatriangleright }{ {\color{metablue} \blacktriangleright} }
+\renewcommand{\eqref}[1]{\labelcref{#1}}
+
+
+\numberwithin{equation}{section} 
+\setcounter{tocdepth}{2} %
+
+
+\tcbuselibrary{minted}
+
+\usemintedstyle{colorful}
+
+\setminted[python]{
+  linenos,
+  breaklines,
+  fontsize=\footnotesize,
+  xleftmargin=2em
+}
+
+\definecolor{light}{RGB}{125, 125, 125}
+
+\crefname{tcb@cnt@pbox}{code}{code}
+\Crefname{tcb@cnt@pbox}{Code}{Code}
+\crefname{assumption}{assumption}{assumption}
+\Crefname{assumption}{Assumption}{Assumptions}
+
+\newtcolorbox[auto counter]{pbox}[2][]{
+  colback=white,
+  title=Code~\thetcbcounter: #2,
+  #1,fonttitle=\sffamily,
+  fontupper=\sffamily,
+  arc=10pt,
+  colframe=metabg,
+  coltitle=metafg,
+  colbacktitle=metabg,
+  toptitle=0.25cm,
+  bottomtitle=0.125cm
+}
+
+
+\title{流匹配指南和代码}
+
+
+\author[1]{Yaron Lipman}
+\author[1]{Marton Havasi}
+\author[2]{Peter Holderrieth}
+\author[3]{Neta Shaul}
+\author[1]{Matt Le}
+\author[1]{Brian Karrer} 
+\author[1]{\qquad \qquad \qquad Ricky T. Q. Chen}
+\author[1]{David Lopez-Paz}
+\author[3]{Heli Ben-Hamu}
+\author[1]{Itai Gat}
+
+
+\affiliation[1]{FAIR at Meta}
+\affiliation[2]{MIT CSAIL}
+\affiliation[3]{Weizmann Institute of Science}
+
+
+\abstract{%
+流匹配(FM)是近期的生成建模框架,实现了包括图像,视频,音频,语音,生物结构在内的各个领域的最新性能.
+本指南对FM进行了全面和自成一体的审查,涵盖了FM的数学基础,设计选择和扩展.
+还通过提供PyTorch包,其中包含相关实例(\eg这项工作旨在成为新手和有经验的研究者了解、应用和进一步发展FM的资源。
+}
+
+\date{\today}
+\metadata[Code]{\fmlibrary{} at  \url{https://github.com/facebookresearch/flow_matching} }
+
+\begin{document}
+
+\maketitle
+
+
+
+\tableofcontents
+\clearpage
+\newpage
+
+\section{导言}\label{section:intro}
+
+流匹配( FM) \citep{lipman2022flow,albergo2022building,liu2022flow} 是一个简单的生成建模框架框架,它推动了各个领域的先进水平和大规模应用,包括图像的生成 \citep{esser2024scaling}视频 \citep{polyak2024moviegencastmedia}语音 \citep{le2024voicebox}音频 \citep{vyas2023audiobox}蛋白质 \citep{huguet2024sequence}机器人 \citep{black2024robotics}。 。 。
+这份手稿及其配套的代码库有两个主要目标.
+首先,作为综合而自成一体的流匹配的参考,详述其设计选择和研究界开发的众多扩展.
+第二,使新来者能够迅速采用并发展自己的应用流匹配。
+
+
+
+流匹配的框架基于学习一个速度场(又称矢量场). 每个速度场定义 a \highlight{流} $\psi_t$ 通过在一个叫做模拟的过程中解决常微分方程(ODE). 流体是一种决定性的,时间性的双射变换 $d$- 欧氏空间, $\Real^d$。流匹配的目标是建立一个能够改变样本的流 $X_0 \sim p$ 源分布 $p$ 输入目标样本 $X_1\defe \psi_1(X_0)$ 这样 $X_1\sim q$ 有理想的分布 $q$,见 \cref{fig:types:flow}向机器学习界介绍了流模型。 \citep{chen2018neural,grathwohl2018ffjord} (c) 使流持续正常化。 最初,流是通过最大限度地提高可能性来训练的 $p(X_1)$ 训练实例 $X_1$,导致在训练中需要模拟及其区别.
+由于由此带来的计算负担,后来的作品尝试不模拟学习CNF \citep{rozen2021moser,benhamu2022cnfm},演变成现代流匹配算法 \citep{lipman2022flow,liu2022flow,albergo2022building,neklyudov2023action,heitz2023iterative,tong2023improving}。 。 。
+由此产生的框架包括两个步骤 \citep{lipman2022flow},见 \cref{fig:blueprint}数字 :
+首先,选择一个概率路径 $p_t$ 介于来源之间的插值 $p$ 目标 $q$ 分布。
+第二,训练一个速度场(神经网络),定义流变换 $\psi_t$ 执行 $p_t$.
+\begin{figure}
+\centering
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/types/type_flow.pdf}
+\caption{流}
+\label{fig:types:flow}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/types/type_diffusion.pdf}
+\caption{扩散}
+\label{fig:types:diffusion}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/types/type_jump.pdf}
+\caption{跳跃}
+\label{fig:types:jump}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/types/type_ctmc_.pdf}
+\caption{CTMC 计算机控制中心}
+\label{fig:types:ctmc}
+\end{subfigure}
+\caption{四个连续时间的过程 $(X_t)_{0\leq t \leq 1}$ 获取源样本 $X_0$ 到目标样本 $X_1$。 。 。
+这些都是在连续状态空间中的流,在连续状态空间中的传播,在连续状态空间中的跳跃过程(密度可视化为轮廓),在离散状态空间中的跳跃过程(状态作为磁盘,概率可视化为颜色). }
+\label{fig:types}
+\end{figure}
+
+
+
+FM原理可以延伸到州空间 $\gS$ 除外 $\mathbb{R}^d$ 乃至非流的演化过程。 近来, \highlight{离散流匹配} \citep{campbell2024generative,gat2024discrete} 在离散状态空间上为连续时间的马尔可夫进程开发一个流匹配算法,又称连续时间马尔可夫链(CTMC),参见 \cref{fig:types:jump}这一进步开启了在语言建模等离散的生成任务中使用流匹配法的令人兴奋的可能性. \highlight{黎曼 流匹配} \citep{chen2024flow} 将流匹配扩展为 黎曼 多重流 $\gS=\gM$ 成为目前最先进的模型 机器学习在化学中的广泛应用 如蛋白质折叠 \citep{yim2023fast,bose2023se}。 。 。
+更一般地说, \highlight{生成元匹配} \citep{holderrieth2024gm} 表明流匹配框架适用于任何模式和一般连续时间马尔可夫过程(\highlight{CTMPs 常规}包括,如\cref{fig:types}, \highlight{流}, \highlight{传播},以及 \highlight{跳跃过程} 在连续空间中,除了离散空间中的CTMC.
+值得注意的是,对任何此类CTMP,流匹配方法保持不变,即: $p_t$ 插值来源 $p$ 目标 $q$ 关于相关的状态空间 $\gS$第二,训练a \emph{生成元},它与流量速度类似,并定义了CTMP进程 $p_t$这种对流匹配的概括,使我们能够以统一的光线和光线看到许多现有的生成建模。 \hbox{develop new generative models for any modality with a generative Markov process of choice.} 
+
+
+
+时间顺序 \highlight{扩散模型} 首先是对CTMP进程即扩散进程进行无模拟训练, \cref{fig:types:diffusion}. 扩散模型最初是作为离散时间高斯过程引入的 \citep{sohl2015deep,ho2020denoising} 并随后按连续时间拟订 \citep{song2021sde}。在流匹配的镜头中,扩散模型构建概率路径 $p_t$ 以特定方式通过 \emph{前进点名进程} 由特定的 SDEs 建模 。 这些SDE被选用为闭合形式边际概率,这些概率又用来辅助扩散过程的生成者(\ie,漂移和扩散系数) \emph{分数函数} \citep{song2019generative}。这种参数化是基于向前进点名过程的逆转过程 \citep{anderson1982reverse}因此,扩散模型学会了边际概率的分数函数。 扩散模型的文献还提出了除分数之外生成元的其他瘫痪,包括: \emph{噪音预测}, \emph{去噪器} \citep{kingma2021variational},或 \emph{$v$- 预测} \citep{salimans2022progressive}如果后者与对特定概率路径选择的预测速度相吻合 $p_t$. \highlight{扩散桥} \citep{peluchetti2023non} 提供另一种设计方法 $p_t$ 以及将扩散模型扩展到任意源-目标耦合的传播过程的生成器。 特别是这些构造再次建立在SDEs上,边缘以封闭形式已知,并再次使用分数来表示生成器(使用Doob's $h$-变形). \citet{shi2023diffusion,liu2023i2sb} 显示线性版本的流匹配可视为桥梁匹配的一定限制案例.
+
+
+
+
+
+
+
+
+
+
+这份手稿的其余部分组织如下.
+\Cref{s:quick_tour} 提供自成一体的“ cheat-sheet” 来理解并执行 PyTorch 中的香草流匹配 。
+\Cref{s:flow_models} 为连续的状态空间提供了严格的流模型,可以说是所有CTMP中最简单的.
+内 \cref{s:fm_continuous} 我们引入了流匹配框架 $\Real^d$ 及其各种设计选择和扩展。 我们显示,可以通过考虑更简单的条件设置来构建流,在设计流时提供极大的灵活性, \eg,通过方便地延伸至黎曼语几何,描述于 \cref{s:fm_non_euclidean}.
+\Cref{sec:ctmcm} 提供了连续时间马尔可夫链(CTMCs)的介绍,以及作为离散状态空间上的生成建模的使用.
+接下来 \cref{sec:discreteflow} 讨论流匹配到CTMC进程的扩展.
+内 \cref{sec:fellerflow},我们提供了使用连续时间马尔可夫过程(CTMPs)作为任意状态空间的生成建模的介绍.
+内 \cref{sec:generatormatching},我们描述生成器匹配(GM)——任意模式的生成建模框架,描述一种可扩展的训练CTMP的方法. 全球机制还将前几节的所有模型统一为一个共同框架。
+最后,由于它们的广泛使用,我们讨论 \cref{s:relation_to_diffusion_models} 将扩散模型作为FM系统模式的一个具体实例。
+
+
+\section{快速旅游和关键概念}\label{s:quick_tour}
+
+利用某些目标分布样本的训练数据集 $q$ 结束 $\R^d$我们的目标是建立一个能够产生新样本的模型 $q$。 。 。
+为了完成这项任务, \highlight{流匹配( FM)} 构建一个 \highlight{概率路径} $(p_t)_{0\leq t\leq 1}$,来自已知的源分布 $p_0=p$ 数据目标分布 $p_1=q$时, $p_t$ 是一个分布 $\R^d$。 。 。
+具体来说,FM是一个简单的回归目标,用于训练 \highlight{速度场} 描述样本瞬时速度的神经网络 -- -- 后用于转换源分布 $p_0$ 输入目标分布 $p_1$,沿着概率路径 $p_t$。 。 。
+训练后,我们从目标分布中 生成一个新的样本 $X_1 \sim q$ 由(一)从源分布中绘制新样本 $X_0 \sim p$,和 (二) 解决由速度场决定的常微分方程。
+
+
+更正式地说, ODE 是通过一个时间依赖的向量场定义的 $u: [0,1] \times \mathbb{R}^d \to \mathbb{R}^d$ 就我们而言,这是神经网络模型化的速度场。
+此速度场决定一个时间依赖 \highlight{流} $\psi : [0,1] \times \mathbb{R}^d \to \mathbb{R}^d$,定义为 
+\begin{equation*}
+  \frac{\dd}{\dd t} \psi_t(x) = u_t(\psi_t(x)), 
+\end{equation*}
+地点 $\psi_t := \psi(t, x)$ 和 $\psi_0(x) = x$。 。 。
+速度场 $u_t$ \emph{生成} 概率路径 $p_t$ 如果流量 $\psi_t$ 满意 
+\begin{equation}
+ X_t \defe \psi_t(X_0) \sim p_t \text{ for } X_0 \sim p_0.
+\end{equation}
+根据上述方程,速度场 $u_t$ 是唯一需要从 $p_t$ 通过解决上面的 ODE 。
+如所示\cref{fig:blueprint:sampling},将 ODE 解析到 $t=1$ 给我们提供样本 $X_1=\psi_1(X_0)$,类似于目标分布 $q$。 。 。
+因此,总而言之,流匹配的目标是学习一个向量场 $u^\theta_t$ 以致其流 $\psi_t$ 生成一个概率路径 $p_t$ 与 $p_0=p$ 和 $p_1=q$.
+\begin{figure}
+\centering
+\begin{subfigure}[b]{0.24\textwidth}
+\includegraphics[width=\textwidth]{assets/recepie/data.pdf}
+\caption{数据。}
+\label{fig:blueprint:data}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\includegraphics[width=\textwidth]{assets/recepie/p_t.pdf}
+\caption{路径设计.}
+\label{fig:blueprint:path}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\includegraphics[width=\textwidth]{assets/recepie/match_pt.pdf}
+\caption{训练。}
+\label{fig:blueprint:training}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\includegraphics[width=\textwidth]{assets/recepie/fm_recepie_4.pdf}
+\caption{采样.}
+\label{fig:blueprint:sampling}
+\end{subfigure}
+\caption{\emph{流匹配蓝图}。 。 。
+(a) 目标是寻找流绘图样本 $X_0$ 来源或噪音分布 $q$ 输入样本 $X_1$ 来自未知目标或数据分布 $q$。 。 。
+(b) 为此,设计一个连续时间概率路径 $(p_t)_{0\leq t \leq 1}$ 中间插值 $p := p_0$ 和 $q := p_1$。 。 。
+(c) 在训练期间,利用回归来估计速度场 $u_t$ 已知生成 $p_t$。 。 。
+(d) 绘制新的目标样本 $X_1 \sim q$,整合估计速度场 $u^\theta_t(X_t)$ 从 $t=0$ 改为: $t=1$时, $X_0 \sim p$ 是一个新的来源样本。
+  }
+\label{fig:blueprint}
+\end{figure}
+
+使用上面的标记,流匹配的目标是学习参数 $\theta$ 速度场 $u^\theta_t$ 在神经网络方面实施。
+如导言所预期,我们分两步完成这项工作:设计一个概率路径 $p_t$ 中间插值 $p$ 和 $q$ (见~)\cref{fig:blueprint:path}),并训练一个速度场 $u^\theta_t$ 生成 $p_t$ 通过回归(见~)\cref{fig:blueprint:training}) (中文(简体) ).
+
+
+因此,让我们着手采取办法的第一步:设计概率路径 $p_t$。 。 。
+在这个例子中,让源分布 $p := p_0 = \gN(x | 0, I)$,并构建概率路径 $p_t$ 作为条件概率路径的集合 $p_{t|1}(x | x_1)$,每个都以一个数据示例为条件 $X_1=x_1$ 包括训练数据集。
+(其中一条条件路径以~表示)\cref{fig:p_t}) (中文(简体) ).
+概率路径 $p_t$ 因此,措辞如下:
+\begin{equation}\label{e:condot_path}
+    p_t(x) = \int p_{t|1}(x|x_1)q(x_1)\dd x_1, \text{ where } p_{t|1}(x|x_1)=\gN(x | t x_1, (1-t)^2I).
+\end{equation}
+这条路,也被称为 \emph{有条件的最佳运输} 或 \emph{线性} 拥有一些我们稍后将在这份手稿中研究的可取属性。
+使用此概率路径, 我们可以定义随机变量 $X_t \sim p_t$ 绘制 $X_0 \sim p$绘制 $X_1 \sim q$,并采用其线性组合:
+\begin{equation}\label{e:quick_tour_X_t}
+    X_t = t X_1 + (1-t) X_0 \sim p_t.
+\end{equation} 
+
+
+我们现在继续 " 流匹配办法 " 的第二步:我们的速度场倒退 $u^\theta_t$ (通常在神经网络方面执行)到目标速度场 $u_t$ 已知生成理想概率路径 $p_t$。 。 。
+为此, \highlight{流匹配损失} 全文如下:
+\begin{equation}\label{eq:fm}
+  \gL_{\FM}(\theta) = \mathbb{E}_{t, X_t} \norm{u^\theta_t(X_t) - u_t(X_t) }^2,
+  \text{ where } t \sim \gU[0, 1] \text{ and } X_t \sim p_t.
+\end{equation}
+实际上,人们很少能够实现上述目标,因为: $u_t$ 是一个复杂的对象,用于规范 \emph{联合} 两个高维分布之间的转换.
+幸运的是,目标通过将损失建立在单一目标的例子上而大大简化 $X_1=x_1$ 随机选自训练场。
+看如何,借钱 \cref{e:quick_tour_X_t} 实现有条件的随机变量
+\begin{equation}
+    X_{t|1} = tx_1 + (1-t)X_0 \quad \sim \quad  p_{t|1}(\cdot|x_1)=\gN(\cdot\ |\ tx_1,(1-t)^2I).
+\end{equation}
+使用这些变量, 解决 $\frac{\dd}{\dd t}X_{t|1} = u_t(X_{t|1}|x_1)$ 导致 \highlight{有条件的速度场}
+\begin{equation}\label{e:quick_u_t_cond}
+   u_t(x|x_1) = \frac{x_1-x}{1-t},
+\end{equation}
+生成条件概率路径 $p_{t|1}(\cdot|x_1)$。 。 。
+(关于这两个条件对象的示例,见~\cref{fig:u_t}) (中文(简体) ).
+装配简单 \cref{e:quick_u_t_cond} 对于生成设计的条件概率路径的有条件速度场,我们可以在~x中绘制一个可引导的流匹配损失版本.\eqref{eq:fm}。 。 。
+这是 \highlight{匹配损失}:
+\begin{equation}\label{eq:cfm}
+    \gL_{\CFM}(\theta) = \mathbb{E}_{t, X_t, X_1} \| u^\theta_t(X_t) - u_t(X_t|X_1) \|^2,
+    \text{ where } t \sim U[0,1],\, X_0 \sim p ,\,  X_1 \sim q,    
+\end{equation}
+和 $X_t=(1-t)X_0 + tX_1$。 。 。
+值得注意的是,《公约》的目标 \eqref{eq:fm} 和 \eqref{eq:cfm} 提供相同的梯度来学习 $u^\theta_t$, \ie, 
+\begin{equation}
+    \nabla_\theta \gL_{\FM}(\theta) = \nabla_\theta \gL_{\CFM}(\theta).
+\end{equation}
+最后,通过插入 $u_t(x|x_1)$ 从 \eqref{e:quick_u_t_cond} 输入 \cref{eq:cfm},我们得到最简单的执行 流匹配:
+\begin{equation}\label{eq:gauss}
+    \gL^{\text{{OT,Gauss}}}_{\CFM}(\theta) = \mathbb{E}_{t, X_0, X_1} \| u^\theta_t(X_t) -\parr{X_1-X_0} \|^2,
+    \text{ where } t \sim U[0,1],\, X_0 \sim \gN(0,I),\, X_1 \sim q.     
+\end{equation}
+以纯PyTorch语进行快速巡演的单独实施\cref{ex:fm_standalone}。 。 。
+稍后在手稿中,我们将包括更精细的变体和设计选择,所有这些变体都在随附中实施. \fmlibrary.
+\begin{figure}
+\centering
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/p_cond.pdf}
+\caption{有条件概率路径 $p_t(x | x_1)$.}
+\label{fig:p_t}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\includegraphics[width=\textwidth]{assets/recepie/p_t.pdf}
+\caption{(边际)概率路径 $p_t(x)$.}
+\label{fig:marginal_p_t}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/recepie/fm_recepie_2.pdf}
+\caption{有条件的速度场 $u_t(x | x_1)$.}
+\label{fig:u_t}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.24\textwidth}
+\centering
+\includegraphics[width=\textwidth]{assets/cond_E_u.pdf}
+\caption{(边际)高速场 $u_t(x)$.}
+\label{fig:marginal_u_t}
+\end{subfigure}
+\caption{\emph{流匹配中的路径设计}。考虑到固定目标样本 $X=x_1$,其有条件的速度场 $u_t(x|x_1)$ 生成条件概率路径 $p_t(x|x_1)$。 。 。
+(边)速度场 $u_t(x)$ 由所有有条件速度场的聚合结果 -- -- 和概率路径的类似结果 $p_t(x)$. }
+\end{figure}
+  
+
+\begin{pbox}[label={ex:fm_standalone}]{独立流匹配代码 \\ \url{flow_matching/examples/standalone_flow_matching.ipynb}}
+\inputminted{python}{assets/demo.py}
+\vspace{0.5cm}
+\includegraphics[width=\textwidth]{assets/half_moons.png}
+\end{pbox}
+
+\section{流模型}\label{s:flow_models}
+
+本节介绍 \highlight{流},数学对象为流匹配的最简单形式提供动力。
+手稿的后半部分将讨论马尔可夫过程比流量更笼统,导致更复杂的生成学习范式,为流匹配框架引入了更多的设计选择.
+我们从流量开始的原因有三个: 第一,流量可以说是所有CTMP中最简单的决定力, 并且通过速度实现紧凑的参数化 这些模型可以改变任何源的分布 $p$ 输入任何目标分布 $q$只要他们俩有密度 第二,通过比较ODE的溶液,可以相当有效地对流量进行抽样。 \eg,以更难模拟的SDE来进行扩散过程. 第三,流量的确定性允许进行无偏倚的模型可能性估计,而更一般的划线过程则需要使用较低的界限。
+为了了解流量,我们必须首先审查概率和微分方程理论中的一些背景概念,接下来我们这样做。 
+
+\subsection{随机向量}
+
+考虑其中的数据 $d$- 维度欧洲空间 $x=(x^1,\ldots,x^d)\in \Real^d$ 与标准的欧氏内产物 $\ip{x,y}=\sum_{i=1}^d x^i y^i$ 和规范 $\norm{x}=\sqrt{\ip{x,x}}$。 。 。
+我们将考虑随机变量( RV) $X\in\R^d$ 具有连续概率密度函数 (PDF),定义为 \emph{连续} 函数 $p_X:\Real^d\too \Real_{\geq 0}$ 提供事件 $A$ 带有概率
+\begin{equation}
+    \sP(X\in A) = \int_A p_X(x) \dd x,
+\end{equation}
+地点 $\int p_X(x)\dd x = 1$。 。 。
+通过公约,我们省略了整个空间整合时的整合间隔(例如:$\int \equiv \int_{\Real^d}$) (中文(简体) ).
+为了保持简洁的注解,我们将参考PDF $p_{X_t}$ 车次 $X_t$ 作为简单的 $p_t$。 。 。
+我们用标记 $X \sim p$ 或 $X \sim p(X)$ 以表明 $X$ 分配方式如下: $p$。 。 。
+遗传模型中常见的PDF是: $d$- 维度同位素高斯:
+\begin{equation}\label{e:gaussian}
+  \gN(x|\mu,\sigma^2 I) = (2\pi\sigma^2)^{-\frac{d}{2}}\exp\left(-\frac{\norm{x-\mu}_2^2}{2\sigma^2}\right),
+\end{equation}
+地点 $\mu\in \Real^d$ 和 $\sigma \in \Real_{>0}$ 分别代表分布的平均值和标准偏差。
+
+
+对 RV 的期望是最接近 $X$ 在最小的方位意义上:
+\begin{equation}\label{e:E}
+    \E\brac{X}=\argmin_{z\in\Real^d} \int \norm{x-z}^2 p_X(x)\dd x = \int x p_X(x)\dd x. %
+\end{equation}
+计算期望值的有用工具 \emph{房车的功能} 这是 \emph{无意识统计师法}:
+\begin{equation}\label{e:law_of_uncon_stat}
+    \E \brac{f(X)} = \int f(x) p_X(x) \dd x. %
+\end{equation}
+必要时,我们将指出预期中的随机变量为: $\E_{X} f(X)$.
+
+
+
+\subsection{有条件的密度和期望} \label{sec:conditional_densities_and_expectations}
+\begin{wrapfigure}{r}{0.25\textwidth}
+  \vspace{-40pt}
+  \begin{center}
+    \includegraphics[width=0.25\textwidth]{assets/joints.png}
+  \end{center}
+  \caption{联合PDF $p_{X,Y}$ 及其边缘 $p_X$ 和 $p_Y$ (黑线).}
+  \label{fig:joint}
+\end{wrapfigure}
+
+考虑到两个随机变量 $X,Y\in \Real^d$,他们的联合PDF $p_{X,Y}(x,y)$ 有边际 
+\begin{equation}\label{e:marginals}
+ \int p_{X,Y}(x,y)\dd y = p_X(x) \text{ and } \int p_{X,Y}(x,y)\dd x = p_Y(y). 
+\end{equation}
+见 \cref{fig:joint} 说明两辆RV在 $\Real$ ($d=1$) (中文(简体) ).
+那个 \emph{有条件} 专题报告 $p_{X|Y}$ 描述随机变量的 PDF $X$ 以事件为条件时 $Y=y$ 密度 $p_Y(y)>0$:
+\begin{equation}\label{e:conditional}
+    p_{X|Y}(x|y)\defe\frac{p_{X,Y}(x,y)}{p_Y(y)},
+\end{equation} 
+和类似条件的 PDF $p_{Y|X}$Bayes 规则表示有条件的 PDF $p_{Y|X}$ 与 $p_{X|Y}$ 由
+\begin{equation}
+    p_{Y|X}(y|x) = \frac{p_{X|Y}(x|y)p_Y(y)}{p_X(x)},
+\end{equation}
+(单位:千美元) $p_X(x)>0$。 。 。
+
+那个 \emph{有条件的期望} $\E\brac{X | Y}$ 是最佳近似图 \emph{函数} $g_\star(Y)$ 改为: $X$ 在最小的方位意义上: 
+\begin{align}\nonumber
+    g_\star &\defe  \argmin_{g:\Real^d\too\Real^d}\E\brac{\norm{X-g(Y)}^2} =  \argmin_{g:\Real^d\too\Real^d}\int \norm{x-g(y)}^2 p_{X,Y}(x,y)\dd x \dd y \\ \label{e:cond_E_g_star}
+    &= \argmin_{g:\Real^d\too\Real^d} \int\brac{\textcolor{black}{\int \norm{x-g(y)}^2p_{X|Y}(x|y)\dd x}} p_Y(y)\dd y.
+\end{align}
+对于 $y\in \Real^d$ 这样 $p_Y(y)>0$ 因此,有条件的预期函数
+\begin{equation}\label{e:cond_E_func}
+    \E\brac{X|Y=y} \defe g_\star(y) = \int x p_{X|Y}(x|y) \dd x, %
+\end{equation}
+第2项平等从将内括号最小化到 \cref{e:cond_E_g_star} (单位:千美元) $Y=y$,类似于 \cref{e:E}。 。 。
+编译 $g_\star$ 随机变量 $Y$,我们得到 
+\begin{equation}
+    \E\brac{X|Y} \defe g_\star(Y), %
+\end{equation}
+中随机变量 $\Real^d$。 。 。
+相当困惑,两者 $\E\brac{X|Y=y}$ 和 $\E\brac{X|Y}$ 常被称为 \emph{有条件的期望},但这些是不同的物体。
+特别是, $\E\brac{X|Y=y}$ 是函数 $\Real^d\too\Real^d$时 $\E\brac{X|Y}$ 是一个假设值的随机变量 。 $\Real^d$。 。 。
+为了消除这两个术语的矛盾,我们的讨论将采用这里介绍的说明。
+
+
+那个 \emph{塔楼财产} 是一种有用的属性,有助于简化对两辆房车的有条件期望的衍生 $X$ 和 $Y$:
+\begin{equation}\label{e:tower}
+    \E\brac{\E\brac{X|Y}} = \E\brac{X} %
+\end{equation}
+因为 $\E\brac{X|Y}$ 是RV, 本身是RV的函数 $Y$,外部预期计算 $\E\brac{X|Y}$。 。 。
+塔体属性可以通过使用上述一些定义进行验证: 1. 
+\begin{align*}
+    \E\brac{\E\brac{X|Y}} &= \int \parr{\int x p_{X|Y}(x|y) \dd x} p_Y(y) \dd y \\
+    &\overset{\eqref{e:conditional}}{=} \int \int x p_{X,Y}(x,y) \dd x\dd y \\
+    &\overset{\eqref{e:marginals}}{=} \int x p_X(x)\dd x \\
+    &= \E \brac{X}.
+\end{align*}
+
+
+最后,考虑涉及两辆房车的有益财产。 $f(X, Y)$ 和 $Y$时, $X$ 和 $Y$ 是两辆任意的房车。
+然后,通过使用无意识统计师法则 \eqref{e:cond_E_func}我们得到了身份
+\begin{equation}\label{e:f_x_y_cond_y}
+    \E\brac{f(X,Y)|Y=y} = \int f(x,y) p_{X|Y}(x|y) \dd x.
+\end{equation}
+
+
+\subsection{Difeoormism 和 推前图}\label{ss:push-forward} 
+我们表示 $C^r(\Real^m,\Real^n)$ 函数的收集 $f:\Real^m\too\Real^n$ 有连续部分序衍生物 $r$:
+\begin{equation}
+    \frac{\partial^r f^k}{\partial x^{i_1}\cdots \partial x^{i_r}}, \qquad k\in [n], i_j\in [m],    
+\end{equation}
+地点 $[n]\defe\set{1,2,\dots,n}$。 。 。
+为使注解简洁,还界定 $C^r(\Real^n)\defe C^r(\Real^m,\Real)$ 因此,例如, $C^1(\Real^m)$ 表示持续不同的平面函数。
+重要的一类职能是: \highlight{$C^r$ 二面体形态主义}; 这些是不可逆函数 $\psi\in C^r(\R^n,\R^n)$ 与 $\psi^{-1}\in C^r(\R^n,\R^n)$。 。 。
+
+
+然后,给一辆房车 $X\sim p_X$ 密度 $p_X$,让我们考虑一辆房车 $Y=\psi(X)$时, $\psi:\Real^d\too\Real^d$ 是一个 $C^1$ (原始内容存档于2017-09-21). Diffeomorphism.
+PDF 地图 $Y$,表示为 $p_Y$,也称为 \emph{推进} 页:1 $p_X$。 。 。
+然后,PDF(PDF) $p_Y$ 可通过变量变化计算:
+\begin{align*}
+\E\brac{f(Y)} = \E\brac{f(\psi(X))} &= \int f(\psi(x)) p_X(x) \dd x = \int f(y) p_X(\psi^{-1}(y)) \abs{\det \partial_y \psi^{-1} (y)} \dd y,
+\end{align*} 
+第三个平等是由于变量的变化 $x=\psi^{-1}(y)$, $\partial_y \phi(y)$ 表示Jacobian矩阵(第一订单部分衍生物), \ie, 
+\begin{equation*}
+ \brac{\partial_y \phi(y)}_{i,j} = \frac{\partial \phi^i}{\partial x^j}, \ i,j \in [d],
+\end{equation*}
+和 $\det A$ 表示方矩阵的决定因素 $A\in\Real^{d\times d}$。 。 。
+因此,我们的结论是,PDF $p_Y$ 这是
+\begin{equation}
+    p_Y(y) = p_X(\psi^{-1}(y))\abs{\det \partial_y \psi^{-1} (y)}.
+\end{equation}
+我们要指向前进的操作员 上面有符号 $\sharp$,这是 
+\begin{equation}\label{e:push-forward_p}
+     \brac{\psi_\sharp  p_X}(y) \defe p_X(\psi^{-1}(y))\abs{\det \partial_y \psi^{-1} (y)}.
+\end{equation}
+
+
+
+\begin{figure}
+    \centering
+    \begin{tabular}{\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}你觉得呢?
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_1_p.png} &
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_10_p.png} &
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_16_p.png} 
+    \end{tabular}
+    \caption{流模型 $X_t=\psi_t(X_0)$ 由二价态定义 $\psi_t:\Real^d\too \Real^d$ (可视化的棕色方格) 推样从源 RV $X_0$ (左,黑点) 一些目标分布 $q$ (权利). 我们显示三个不同的时间 $t$.}
+    \label{fig:flow_model}
+\end{figure}
+
+\subsection{作为遗传模型的流}\label{ss:flows_and_velocities}
+
+
+如前所述\cref{s:quick_tour}生成建模化的目标是改变样本 $X_0 = x_0$ 从a \highlight{源分布} $p$ 输入样本 $X_1=x_1$ 从a \highlight{目标分布} $q$。 。 。
+在本节中,我们开始建立必要的工具,通过流程图解决这一问题。 $\psi_t$。 。 。
+更正式一点,a $C^r$ \highlight{流} 是一个基于时间的映射 $\psi:[0,1]\times \Real^d\too\Real^d$ 执行 $\psi : (t,x) \mapsto \psi_t(x)$。 。 。
+这种流也是一个 $C^r([0,1]\times\Real^{d},\Real^d)$ 函数,使函数 $\psi_t(x)$ 是一个 $C^r$ 二价态 $x$ 向所有人开放 $t \in [0, 1]$.
+A \highlight{流模型} 是一个 \emph{连续时间 马尔可夫 进程} $(X_t)_{0 \leq t \leq 1}$ 通过应用流量来定义 $\psi_t$ 自动取款机 $X_0$:
+\begin{myframe}
+\begin{equation}\label{e:flow_model}
+    X_t = \psi_t(X_0), \quad t\in [0,1], \text{ where } X_0\sim p. %
+\end{equation}    
+\end{myframe}
+
+见 \Cref{fig:flow_model} 为流模型的示例。 看为什么 $X_t$ 请注意,对于任何选择 $0\leq t < s \leq 1$我们有
+\begin{equation}\label{e:flow_is_markov}
+    X_s = \psi_s(X_0) = \psi_s(\psi_t^{-1}( \psi_t(X_0) ) ) = \psi_{s|t}(X_t),
+\end{equation}
+最后平等来自使用 \cref{e:flow_model} 设置 $X_t = \psi_t(X_0)$定义 $\psi_{s|t}\defe \psi_s\circ \psi_t^{-1}$也是一种双面体
+$X_s=\psi_{s|t}(X_t)$ 意味着国家晚于 $X_t$ 仅依赖 $X_t$,这样 $X_t$ 是马尔可夫
+事实上,对于流模型来说,这种依赖性是 \emph{决定性}。 。 。
+
+总之,目标 \highlight{生成流模型} 寻找流 $\psi_t$ 这样 
+\begin{equation}
+    X_1 = \psi_1(X_0) \sim q. %
+\end{equation}
+
+
+
+
+
+\begin{figure}
+    \centering
+    \begin{tabular}{\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}你觉得呢?
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_1.png} &
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_10.png} &
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_16.png} 
+    \end{tabular}
+    \caption{流 $\psi_t:\Real^d\too \Real^d$ (平方格)由一个速度场定义 $u_t :\Real^d\too\Real^d$ (可视化为蓝箭),规定它在所有地点的瞬间移动. 我们显示三个不同的时间 $t$.}
+    \label{fig:flow}
+\end{figure}
+\subsubsection{流量和速度场之间的等效性}\label{sec:equivalence_flows_velocities}
+A $C^r$ 流 $\psi$ 可以用下列术语定义: $C^r([0,1]\times \Real^d,\Real^d)$ \emph{速度场} $u:[0,1]\times \Real^d \too \Real^d$ 执行 $u : (t, x) \mapsto u_t(x)$ 通过以下文件:
+\begin{subequations}\label{e:flow}\vspace{-10pt}
+    \begin{align} 
+      \frac{\dd}{\dd t}\psi_{t}(x) &= u_t(\psi_{t}(x)) & \text{(flow ODE)}\label{e:flow_flow}\\
+      \psi_{0}(x)             &= x                & \text{(flow initial conditions)}\label{e:flow_boundary} 
+    \end{align}
+\end{subequations}    
+见 \cref{fig:flow} 以图示流及其速度场。
+
+关于解决办法的存在和独特性的标准结果 $\psi_t(x)$ 改为: \cref{e:flow} 是(见 \eg, \cite{perko2013differential,coddington1956theory}): 
+\begin{myframe}
+    \begin{theorem}[流的当地存在和独特性]\label{thm:ode_existence_and_uniqueness}
+    若为 $u$ 这是 $C^r([0,1]\times\Real^{d},\Real^d)$, $r\geq 1$ (特别是当地Lipschitz),然后是ODE in \eqref{e:flow} 有个独特的解决方案就是  $C^r(\Omega,\Real^d)$ 二面体形态主义 $\psi_t(x)$ 在打开的集合中定义 $\Omega$ 超级集 $\set{0}\times \Real^d$.
+    \end{theorem}
+\end{myframe}
+此定理只保证 \emph{当地} 存在和独特性 $C^r$ 流每个点 $x\in\Real^d$ 由 $\psi_t(x)$ 在可能有限的时间内 $t\in[0,t_x)$。 。 。
+保证一个解决方案直到 $t=1$ 向所有人开放 $x\in\Real^d$,我们必须把额外的假设 超越当地利普希茨。
+例如,人们可以考虑全球利普希特内斯(Lipschitness),它由以下几段的限定最早衍生物保证: $C^1$ 案例。
+然而,我们以后会依赖一个不同的条件 - 即,整体性 - 来保证流的存在 几乎无处不在,直到时间 $t=1$。 。 。
+
+
+迄今为止,我们已经表明,一个速度场对流有着独特的定义。
+相反,鉴于 $C^1$ 流 $\psi_t$,可以提取其定义性速度场 $u_t(x)$ 任意行为 $x \in \Real^d$ 通过考虑公式 $\frac{\dd}{\dd t} \psi_t(x') = u_t(\psi_t(x'))$,并利用这一事实: $\psi_t$ 一种不可逆的二价态 $t \in [0, 1]$ 让 $x'=\psi^{-1}_t(x)$。 。 。
+因此,独特的速度场 $u_t$ 确定流量 $\psi_t$ 这是
+\begin{equation}\label{e:u_from_psi}
+    u_t(x) = \dot{\psi}_t( \psi^{-1}_t(x)),
+\end{equation}
+地点 $\dot{\psi}_t\defe \frac{\dd}{\dd t} \psi_t$。 。 。
+最后,我们表明, $C^r$ 流 $\psi_t$ 和 $C^r$ 速度场 $u_t$.
+
+
+\subsubsection{从源样品中计算目标样本}
+计算目标样本 $X_1$- 或一般而言,任何样本 $X_t$--- 尾声近似 ODE 的溶液 ~\cref{e:flow} 从某种初始条件开始 $X_0=x_0$。 。 。
+在数字分析中,ODE的数值方法是一个古典的和经过良好研究的主题,存在着无数强大的方法 \citep{iserles2009first}。 。 。
+最简单的方法之一是 \emph{欧拉方法},执行更新规则
+\begin{equation}\label{e:euler_method}
+    X_{t+h} = X_t + h u_t(X_t) %
+\end{equation}
+地点 $h=n^{-1}>0$ 是一个步骤大小的超参数 $n \in \Nat$。 。 。
+绘制样本 $X_1$ 从目标分布中开始,应用 Eurer 方法,从一些 $X_0 \sim p$ 生成序列 $X_h,X_{2h},\ldots,X_1$。 。 。
+Euler方法与泰勒的第一订单扩展相吻合 $X_t$:
+$$X_{t+h}=X_t + h \dot{X}_t + o(h)=X_t + h u_t(X_t) + o(h),$$
+地点 $o(h)$ 表示函数增长比 $h$也就是说, $o(h)/h \too 0$ 作为 $h\too 0$。 。 。
+因此,欧拉法会累积 $o(h)$ 每个步骤都出错,可以显示为累积 $o(1)$ 后出错 $n=1/h$ 步骤。
+因此,当我们考虑较小的步数时,欧勒法的错误消失了。 $h\too 0$。 。 。
+Euler方法只是许多ODE解码器中的一个例子.
+\Cref{ex:euler_method} 说明另一种选择,第二顺序 \emph{中点方法},这在实践上往往超过了欧拉方法.
+
+\begin{pbox}[label={ex:euler_method}]{计算 $X_1$ 带有中点解析器}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+from flow_matching.solver import ODESolver
+from flow_matching.utils import ModelWrapper
+
+class Flow(ModelWrapper):
+    def __init__(self, dim=2, h=64):
+        super().__init__()
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(dim + 1, h), torch.nn.ELU(),
+            torch.nn.Linear(h, dim))
+
+    def forward(self, x, t):
+        t = t.view(-1, 1).expand(*x.shape[:-1], -1)
+        return self.net(torch.cat((t, x), -1))
+
+velocity_model = Flow()
+
+... # Optimize the model parameters s.t. model(x_t, t) = $u_t(X_t)$
+
+x_0 = torch.randn(batch_size, *data_dim)  # Specify the initial condition
+
+solver = ODESolver(velocity_model=velocity_model)
+num_steps = 100
+x_1 = solver.sample(x_init=x_0, method='midpoint', step_size=1.0 / num_steps)
+\end{minted}
+\end{pbox}
+
+\begin{figure}
+    \centering
+    \begin{tabular}{\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}你觉得呢?
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_1_.png} &
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_10_.png} &
+         \includegraphics[width=0.3\textwidth]{assets/flow_velocity/flow_16_.png} 
+    \end{tabular}
+    \caption{ 一个速度场 $u_t$ (蓝色) \emph{生成} 一个概率路径 $p_t$ (PDFs 显示为轮廓),如果 $u_t$ (平方格)重塑 $p$ (左)改为: $p_t$ 随时 $t\in [0,1)$.}
+    \label{fig:ut_generates_pt}
+\end{figure}
+
+\pagebreak
+\subsection{概率路径和连续方程} \label{ss:continuity_equation}
+我们称之为时间上的概率 $(p_t)_{0\leq t \leq 1}$ a \highlight{概率路径}。 。 。
+对我们来说,一个重要的概率路径是流模型的边际PDF $X_t = \psi_t(X_0)$ 时间 $t$:
+\begin{equation}
+    X_t\sim p_t. %
+\end{equation}
+每次都这样 $t \in [0,1]$,这些边际PDF通过推前公式在 \cref{e:push-forward_p}也就是说,
+\begin{equation}\label{e:p_t_flow}
+    p_t(x) = \brac{\psi_{t\sharp}p}(x). %
+\end{equation}
+鉴于一些任意的概率路径 $p_t$ 我们定义 
+
+\begin{myframe}
+\begin{equation}\label{def:generates}
+  u_t \text{ \highlight{generates} } p_t \text{ if } X_t = \psi_t(X_0) \sim p_t \text{ for all } t \in[0,1).
+\end{equation}
+\end{myframe}
+通过这种方式,我们在速度场、其流量和产生的概率路径之间建立密切的关系,见图 \ref{fig:ut_generates_pt} 以图示。 注意我们使用时间间隔 $[0,1)$,从右侧打开,允许处理目标分布 $q$ 在速度没有精确确定的情况下,有紧凑的支持 $t=1$。 。 。
+
+
+
+
+以验证速度场 $u_t$ 生成一个概率路径 $p_t$,可以验证是否对 $(u_t, p_t)$ 满足部分微分方程(PDE),称为 \emph{连续性方程式}:
+\begin{equation}\label{e:continuity}
+    \frac{\dd}{\dd t} p_t(x)+ \divv(p_t u_t)(x) = 0, %
+\end{equation}
+地点 $\divv(v)(x) = \sum_{i=1}^d \partial_{x^i} v^i (x)$,以及 $v(x)=(v^1(x),\ldots,v^d(x))$。 。 。
+以下定理, 重写版本 \emph{大规模保护公式} \citep{villani2009optimal},说明解决办法 $u_t$ 生成概率路径 $p_t$:
+\begin{myframe}
+\begin{theorem}[大规模养护]\label{thm:continuity}
+    让 $p_t$ 是一个概率路径 $u_t$ 本地 Lipchitz 整合向量字段。
+然后,以下两个陈述是等同的:
+    \begin{enumerate}
+        \item 连续方程 \eqref{e:continuity} 持有 $t\in [0,1)$.
+        \item $u_t$ 生成 $p_t$,意思是说 \eqref{def:generates}.
+    \end{enumerate}
+      
+\end{theorem}
+\end{myframe}
+在先前的定理中,当地人Lipschitzness认为,当地有一个居民区,而这个街区是当地的。 $u_t(x)$ 是利普希兹,为所有人 $(t, x)$。 。 。
+假设 $u$ 整体是指:
+\begin{equation}\label{e:integrable}
+ \int_0^1\int \norm{u_t(x)}p_t(x)\dd x \dd t < \infty. %
+\end{equation}
+具体地说,将一个解决方案纳入流ODE \eqref{e:flow_flow} 跨时间 $[0,t]$ 导致整体公式
+\begin{equation}
+    \psi_t(x) = x + \int_0^t u_s(\psi_s(x))\dd s.
+\end{equation}
+因此,完整性意味着 
+\begin{align*}
+    \E \norm{X_t} &\overset{\eqref{e:flow_model}}{=} \int \norm{\psi_t(x)}p(x)\dd x \\
+    &\,\,\,\,= \int \norm{x + \int_0^t u_s(\psi_s(x))ds}  p(x)\dd x\\
+    &\,\,\,\, \overset{(i)}{\leq} \E \norm{X_0} + \int_0^1\int \norm{u_s(x)}p_t(x)\dd t \\
+    &\,\,\,\,  \overset{(ii)}{<} \infty,
+\end{align*}
+(一) 源于三角不平等,和(二) 假定不可合并条件 \eqref{e:integrable} 和 $\E \norm{X_0} < \infty$。 。 。
+总而言之,整体性允许假设 $X_t$ 如果 $X_0$ 也一样。
+
+为了进一步了解连续性方程式的意义,我们可以将其写入 \emph{整体形式} 透过分歧定理... \citet{matthews2012vector} 为直观的博览,和 \citet{loomis1968advanced} 严格治疗
+这一结果表明,考虑到某些领域, $\gD$ 和一些平滑向量场 $u:\Real^d\too\Real^d$,累积 $u$ 内部 $\gD$ 等于 \emph{通量} 离开 $\gD$ 穿过边界 $\partial \gD$:
+\begin{equation}
+    \int_\gD \divv(u)(x)\dd x = \int_{\partial \gD} \ip{u(y),n(y)}\dd s_y,
+\end{equation}
+\begin{wrapfigure}[16]{r}{0.27\textwidth}
+  \begin{center}    \includegraphics[width=0.25\textwidth]{assets/continuity.pdf}
+  \end{center}
+  \caption{连续性方程主张,局部概率变化等于减去净输出概率通量.}\label{fig:continuity}
+\end{wrapfigure} 
+地点 $n(y)$ 是向外指向域边界的单位规范普通字段 $\partial\gD$,以及 $\dd s_y$ 是边界的区域元素。
+为了将这些见解应用到持续方程式中,让我们结合 \eqref{e:continuity} 在一个小域上 $\gD\subset\Real^d$ (例如,立方体)并应用差异定理获取
+\begin{equation}\label{ea:continuity_intuitive}
+    \frac{\dd}{\dd t} \int_\gD p_t(x) \dd x = -\int_\gD \divv(p_t u_t)(x) \dd x = -\int_{\partial \gD}  \ip{p_t(y) u_t(y),n(y)}\dd s_y.
+\end{equation}
+此方程表示体积中总概率质量的变化率 $\gD$ (左手侧)作为负概率 \emph{通量} 离开域(右侧).
+概率通量,定义为: $j_t(y)=p_t(y)u_t(y)$,是指通过超平面正交流到 $n(y)$ 每单位时间和单位(可能高维)面积。
+见 \cref{fig:continuity} 以图示。
+
+
+\subsection{变量的瞬间变化}
+
+利用流作为遗传模型的一个重要好处是,它们允许对流进行可操作的计算。 \emph{准确} 可能性 $\log p_1(x)$,为所有人 $x \in \Real^d$。 。 。
+这个特征是称为“持续方程式”的连续方程式的结果。 \emph{变量的瞬间变化}~\citep{chen2018neural}:
+\begin{equation}
+    \label{e:instant_div} \frac{\dd}{\dd t} \log p_t(\psi_t (x)) = -\divv(u_t)(\psi_t(x)).%
+\end{equation}
+这是规范 日志的改变, $\log p_t(\psi_t(x))$,沿着采样轨迹 $\psi_t(x)$ 由流程代码定义 \eqref{e:flow_flow}。 。 。
+要从 \eqref{e:instant_div},区分 $\log p_t(\psi_t(x))$ 在时间方面,并适用连续方程式 \eqref{e:continuity} 和流代码 \eqref{e:flow_flow}。 。 。
+整合 \eqref{e:instant_div} 从 $t=0$ 改为: $t=1$ 并重新安排,我们获得 
+\begin{equation}\label{e:div_int}
+    \log p_1(\psi_1(x)) = \log p_0(\psi_0(x))-\int_0^1 \divv(u_t)(\psi_t(x))\dd t.
+\end{equation}
+在实际中,计算 $\divv (u_t)$,这等于 Jacobian 矩阵的痕迹 $\partial_x u_t(x) \in \Real^{d\times d}$日益成为挑战的维度 $d$ 增长.
+由于这个原因,之前的作品使用了无偏见的估算器,如哈钦森的微量估算器~.\citep{grathwohl2018ffjord}:
+\begin{equation}
+    \divv (u_t)(x) = \trace \brac{\partial_x u_t(x)} = \E_Z\, \trace \brac{ Z^T \partial_x u_t(x) Z}, 
+\end{equation}
+地点 $Z\in\Real^{d\times d}$ 是任意变量 $\E\brac{Z}=0$ 和 $\Cov\parr{Z,Z}=I$,(例如, $Z\sim\mathcal{N}(0,I)$),以及 $\trace[Z] = \sum_{i=1}^d Z_{i,i}$。 。 。
+将上面的方程式插入 \eqref{e:div_int} 并改变整体和期望的顺序,我们获得以下不带偏见的逻辑模拟器:
+\begin{equation}
+    \log p_1(\psi_1(x)) = \log p_0(\psi_0(x))-\E_Z\, \int_0^1  \trace \brac{ Z^T \partial_x u_t(\psi_t(x)) Z} \dd t.
+\end{equation}
+相对 $\divv(u_t)(\psi_t(x))$ 输入 \eqref{e:instant_div}计算  $\trace\brac{Z^T \partial_x u_t(\psi_t(x)) Z}$ 固定样本 $Z$ 在上述方程中,可以通过矢量-雅各比亚产品(JVP)进行单个后传.\footnote{E.g., see \url{https://pytorch.org/docs/stable/generated/torch.autograd.functional.vjp.html}.}。 。 。
+
+简言之,计算出一个无偏见的估计 $\log p_1(x)$ 包含模拟 ODE 
+\begin{subequations}\label{e:log_p_1_ode_unbiased}
+    \begin{align}
+    \frac{\dd}{\dd t} \brac{\begin{matrix}
+        f(t) \\ g(t)
+    \end{matrix}} &= \brac{\begin{matrix}
+         u_t(f(t)) \\
+         -\trace\brac{Z^T \partial_x u_t(f(t))Z}
+    \end{matrix}},\\
+    \brac{\begin{matrix}
+        f(1) \\ g(1)
+    \end{matrix}} &= \brac{\begin{matrix}
+        x\\ 0
+    \end{matrix}},
+    \end{align}
+\end{subequations}
+时间倒转,从 $t=1$ 改为: $t=0$,并设置:
+\begin{equation}\label{e:log_p_1_unbiased}
+    \widehat{\log p}_1(x) = \log p_0(f(0)) - g(0).
+\end{equation}
+见~\cref{ex:sample_with_likelihood} 例如,如何从使用 \fmlibrary.
+
+\begin{pbox}[label={ex:sample_with_likelihood}]{计算可能性}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+from flow_matching.solver import ODESolver
+from flow_matching.utils import ModelWrapper
+from torch.distributions.normal import Normal
+
+velocity_model: ModelWrapper = ...  # Train the model parameters s.t. model(x_t, t) = $u_t(x_t)$
+
+x_1 = torch.randn(batch_size, *data_dim)  # Point $X_1$ where we wish to compute $\log p_1(x)$
+
+# Define $\log p_0(x)$
+gaussian_log_density = Normal(torch.zeros(size=data_dim), torch.ones(size=data_dim)).log_prob
+
+solver = ODESolver(velocity_model=velocity_model) 
+num_steps = 100
+x_0, log_p1 = solver.compute_likelihood(
+    x_1=x_1, 
+    method='midpoint', 
+    step_size=1.0 / num_steps, 
+    log_p0=gaussian_log_density
+)
+\end{minted}
+\end{pbox}
+
+\subsection{模拟训练流模型}
+
+变量的瞬间变化以及由此产生的ODE系统 \eqref{e:log_p_1_ode_unbiased},允许通过最大限度地实现训练数据对日志的相似性来训练流模型~\citep{chen2018neural,grathwohl2018ffjord}。 。 。
+具体来说,让我们 $u^\theta_t$ 成为一个具有可学习参数的速度场 $\theta\in\Real^p$,并考虑学习问题 $\theta$ 这样 
+\begin{equation}
+    p^\theta_1\approx q.
+\end{equation}
+我们可以实现这一目标,例如,通过最大限度地减少KL的功率。 $p^\theta_1$ 和 $q$: 
+\begin{equation}\label{e:loss_kl}
+    \gL(\theta) = D_{\text{KL}}(q  , p^\theta_1) = -\E_{Y\sim q} \log p^\theta_1(Y) + \text{constant},
+\end{equation}
+地点 $p^\theta_1$ 显示 $X_1=\psi^\theta_1(X_0)$, $\psi_t^\theta$ 定义为: $u_t^\theta$,我们可以得到一个无偏见的估计 $\log p^\theta_1(Y)$ 通过ODE系统的解决方案~\eqref{e:log_p_1_ode_unbiased}。 。 。
+然而,计算这种损失及其梯度需要训练期间精确的ODE模拟,其中只有无误的解决方案构成无偏倚的梯度.
+相比之下, \emph{流匹配}接下来,它是一个无模拟的框架,用来训练流生成建模,而无需在训练中解决ODE.
+
+\pagebreak
+
+\section{流匹配}\label{s:fm_continuous}
+由于源分布 $p$ 和目标分布 $q$,流匹配(FM) \citep{lipman2022flow,liu2022flow,albergo2022building} 是一种可扩展的训练流模型,由可学习速度定义 $u_t^\theta$,并解决 \highlight{流匹配问题}:
+\begin{myframe}
+    \begin{equation}\label{prob:gen_flow}
+    \text{Find } u^\theta_t \text{ generating } p_t, \text{ with } p_0=p \text{ and } p_1=q.
+\end{equation}
+\end{myframe}
+上面的公式中,“生成”的意思是 \cref{def:generates}。 。 。
+重新审视流匹配 \emph{蓝图} 从~\cref{fig:blueprint},FM框架(a)确定已知的源分布 $p$ 和未知数据目标分布 $q$, (b) 规定概率路径 $p_t$ 插值从 $p_0=p$ 改为: $p_1=q$,(c) 学习速度场 $u^\theta_t$ 在神经网络方面实施,并生成路径 $p_t$,和(d)通过使用 $u^\theta_t$。 。 。
+学习速度场 $u^\theta_t$ 在步骤(c)中,FM尽量减少回归损失: 
+\begin{equation}\label{e:loss_fm}
+     \gL_{\FM}(\theta) = \E_{X_t\sim p_t} D\parr{ u_t(X_t) , u^\theta_t(X_t)}, 
+\end{equation}
+地点 $D$ 表示矢量之间的差异,例如平方 $\ell_2$- 规范 $D(u, v) = \norm{u-v}^2$。 。 。
+直觉上,FM损失鼓励我们学习的速度 $u_t^\theta$ 以匹配地面真理速度场 $u_t$ 已知生成理想概率路径 $p_t$.
+\Cref{fig:diagram} 描述流匹配框架中的主要对象及其依赖性。
+让我们首先阐述 " 流匹配 " ,阐述如何建设 $p_t$ 和 $u_t$,以及实际落实损失~\eqref{e:loss_fm}.
+
+\subsection{数据} 
+
+重复一遍,让源样品成为RV $X_0 \sim p$ 和目标样本 $X_1 \sim q$。 。 。
+通常,源样品遵循一种已知的分布,易于采样,目标样品通过有限大小的数据集提供给我们.
+根据应用的不同,目标样本可能构成图像,视频,音频片段,或者其他类型的高维,结构丰富数据.
+来源和目标样本可以独立,或来源于称为 " 源 " 的一般联合分布。 \highlight{组合}
+\begin{align}
+    (X_0,X_1) &\sim \pi_{0,1} (X_0,X_1), %
+\end{align}
+如果无法得知组合,则源目标样本将遵循独立组合 $\pi_{0,1} (X_0,X_1) = p(X_0)q(X_1)$。 。 。
+独立源目标分布的一个常见例子是考虑图像的生成 $X_1$ 随机高斯噪声矢量 $X_0\sim \gN(0,I)$。 。 。
+作为依赖耦合的例子,考虑产生高分辨率图像的情况 $X_1$ 从低分辨率版本 $X_0$,或制作彩色视频 $X_1$ 从他们的灰度对等者 $X_0$. 
+
+
+\subsection{构建概率路径} 
+
+流匹配大大简化了设计概率路径的问题 $p_t$---与其相应的速度场结合 $u_t$-- -- -- 通过 \emph{有条件} 战略。
+作为第一个例子,考虑对设计 $p_t$ 单个目标实例 $X_1=x_1$,生成 \highlight{条件概率路径} $p_{t|1}(x|x_1)$ 图表 \cref{fig:p_t}。 。 。
+然后,我们可以构建总体, \highlight{边际概率路径} $p_t$ 来汇总这些条件概率路径 $p_{t|1}$:
+\begin{equation}\label{e:p_t}
+    p_t(x) = \int p_{t|1}(x|x_1)q(x_1) \dd x_1, %
+\end{equation}
+如所示 \cref{fig:marginal_p_t}。 。 。
+为了解决流匹配问题,我们希望 $p_t$ 满足下列{边界条件}:
+\begin{equation}\label{e:p_q_interp}
+    p_0=p, \quad p_1=q, %
+\end{equation}
+即边际概率路径 $p_t$ 源分布的插值 $p$ 时间 $t=0$ 目标分布 $q$ 时间 $t=1$。 。 。
+这些边界条件可以通过要求有条件的概率路径满足
+\begin{equation}\label{e:p_t_cond_boundary}
+    p_{0|1}(x|x_1) = \pi_{0|1}(x|x_1), \text{ and  } p_{1|1}(x|x_1)=\delta_{x_1}(x),
+\end{equation}
+条件结合 $\pi_{0|1}(x_0|x_1)=\pi_{0,1}(x_0,x_1)/q(x_1)$ 和 $\delta_{x_1}$ 以三角洲为中心测量 $x_1$。 。 。
+独立结合 $\pi_{0,1}(x_0,x_1)=p(x_0)q(x_1)$,上述第一个制约因素减少为: $p_{0|1}(x|x_1)=p(x)$。 。 。
+由于三角洲测量没有密度,第二个制约因素应理解为: $\int p_{t|1}(x|y)f(y)\dd y \to f(x)$ 作为 $t \to 1$ 用于持续职能 $f$。 。 。
+注意边界条件 \eqref{e:p_q_interp} 可核查插件 \eqref{e:p_t_cond_boundary} 输入 \eqref{e:p_t}。 。 。
+
+满足条件的有条件概率路径的流行实例 \eqref{e:p_t_cond_boundary} 于 \eqref{e:condot_path}:
+\begin{equation*}
+  \gN(\cdot\, |\, t x_1, (1-t)^2I)\too \delta_{x_1}(\cdot) \text{ as } t \to 1.
+\end{equation*}
+
+
+
+
+\begin{figure}[t]
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+  \newcommand{\sep}{3.5}
+  \pgfmathsetmacro{\myinnersep}{2}%
+  \tikzset{
+  box/.style={fill=metabg, rounded corners=0.2cm, minimum width=2cm, inner sep=0.25cm, minimum height=0.8cm}
+}
+  \node[box] (psi0) at (0, +2.25) {Flow};
+  \node[] (psi1)    at (0, -0) {$\psi_t(x)$};
+  \node[] (psi2)    at (0, -3) {$\psi_t(x | x_1)$};
+  \node[] (psi3)    at (0, -6) {$t x_1 + (1 - t) x$};
+  
+  \node[box] (u0)   at (\sep, +2.25) {Velocity field};
+  \node[] (u1)      at (\sep, -0) {$u_t(x)$};
+  \node[] (u2)      at (\sep, -3) {$u_t(x | x_1)$};
+  \node[] (u3)      at (\sep, -6) {$(x_1 - x) / (1-t)$};
+  
+  \node[box] (p0)   at (2*\sep, +2.25) {{Probability path}};
+  \node[] (p1)      at (2*\sep, -0) {$p_t(x)$};
+  \node[] (p2)      at (2*\sep, -3) {$p_t(x | x_1)$};
+  \node[] (p3)      at (2*\sep, -6) {$\gN(x | tx_1, (1-t)^2 I)$};
+  
+  \node[box] (b0)   at (3*\sep, +2.25)   {{Boundary conds.}};
+  \node[] (b1)      at (3*\sep, -0)   {$p_0=p$};
+  \node[] (b1b)     at (3*\sep, -0.5) {$p_1=q$};
+  \node[] (b2)      at (3*\sep, -3)   {$p_0=p$};
+  \node[] (b2b)     at (3*\sep, -3.5) {$p_1 = \delta_{x_1}$};
+  \node[] (b3)      at (3*\sep, -6)   {$p_0=\gN(0, I)$};
+  \node[] (b3b)     at (3*\sep, -6.5) {$p_1 = \delta_{x_1}$};
+  
+  \node[box] (l0)   at (4*\sep, +2.25) {{Loss}};
+  \node[] (l1)      at (4*\sep, -0) {\highlight{Flow Matching (FM)} \eqref{e:fm_loss}};
+  \node[] (l1)      at (4*\sep, -0.5) {$D\parr{u_t(X_t), u^\theta_t(X_t)}$};
+  \node[] (l2)      at (4*\sep, -3) {\highlight{Conditional FM (CFM)} \eqref{e:cfm_loss_main}};
+  \node[] (l2)      at (4*\sep, -3.5) {$D\parr{u_t(X_t|X_1), u^\theta_t(X_t)}$};
+  \node[] (l3)      at (4*\sep, -6) {\highlight{OT, Gauss CFM} \eqref{eq:gauss}};
+  \node[] (l3)      at (4*\sep, -6.5) {$\| u^\theta_t(X_t) - (X_1 - X_0)\|^2$};
+  
+
+  \draw[->, black, thick]    (psi1.north east) -- (u1.north west)   node [pos=0.5, above] {\scriptsize differentiation};
+  \draw[->, metablue, thick] (u1.south west)   -- (psi1.south east) node [pos=0.5, below] {\scriptsize solve ODE};
+  
+  \draw[->, metablue, thick] (psi2.north east) -- (u2.north west)   node [pos=0.5, above] {\scriptsize differentiation};
+  \draw[->, black, thick]    (u2.south west)   -- (psi2.south east) node [pos=0.5, below] {\scriptsize solve ODE};
+  
+  \draw[->, black, thick] (u1.north east) -- (p1.north west)   node [pos=0.5, above] {\scriptsize Continuity \eqref{e:continuity}};
+  \draw[->, black, thick] (p1.south west) -- (u1.south east)   node [pos=0.5, below] {\scriptsize non-unique solution};
+  
+  \draw[->, black, thick] (u2.north east) -- (p2.north west)   node [pos=0.5, above] {\scriptsize Continuity \eqref{e:continuity}};
+  \draw[->, black, thick] (p2.south west) -- (u2.south east)   node [pos=0.5, below] {\scriptsize non-unique solution};
+  
+  \draw[->, metablue, thick] (u2.north) -- (u1.south)   node [sloped, pos=0.5, below] {\scriptsize cond. expectation};
+  
+  \draw[->, black   , thick, dotted, decorate,decoration={snake,amplitude=3pt,pre length=2pt,post length=3pt}] (psi2.north) -- (psi1.south)   node [sloped, pos=0.5, above, yshift=0.2cm] {\scriptsize ???};
+  
+  \draw[->, black, thick]    ($(p1.south) - (0.25, 0)$) -- ($(p2.north) - (0.25, 0)$) node [sloped, pos=0.5, below] {\scriptsize conditioning}; 
+  \draw[->, metablue, thick] ($(p2.north) + (0.25, 0)$) -- ($(p1.south) + (0.25, 0)$) node [sloped, pos=0.5, below] {\scriptsize marginalization}; 
+  
+  \draw[->, black, thick, dotted] (psi2.south) -- (psi3.north);
+  \draw[->, black, thick, dotted] (u2.south)   -- (u3.north);
+  \draw[->, black, thick, dotted] (p2.south)   -- (p3.north);
+  \draw[->, black, thick, dotted] (b2b.south)  -- (b3.north);
+
+  
+  \draw[black, thick]     (psi1.north)                   -- ($(psi1.north) + (0.0, 0.75)$);
+  \draw[->, black, thick] ($(p1.north) + (0.0, 0.75)$)   -- (p1.north);
+  \draw[black, thick]     ($(psi1.north) + (0.0, 0.75)$) -- ($(p1.north) + (0.0, 0.75)$) node [pos=0.5, above] {\scriptsize push-forward $X_0$};
+  
+  \draw[metablue, thick]     ($(psi2.south) + (0.25, -0)$)    -- ($(psi2.south) + (0.25, -0.75)$);
+  \draw[->, metablue, thick] ($(p2.south) - (0.25, +0.75)$)   -- ($(p2.south) - (0.25, 0)$);
+  \draw[metablue, thick]     ($(psi2.south) + (0.25, -0.75)$) -- ($(p2.south) - (0.25, +0.75)$) node [pos=0.5, below] {\scriptsize \colorbox{white}{push-forward $X_0$}};
+\end{tikzpicture}}
+\end{center}
+\caption{
+  流匹配框架的主要目标及其关系.
+页:1 \colorbox{metabg} {Flow} 代表为: \colorbox{metabg}{Velocity field} 定义随机进程生成 \colorbox{metabg}{Probability path}. " 流匹配 " 的主要想法是打破构建满足所期望的复杂流量 \colorbox{metabg}{Boundary conditions} (上行)到有条件的流量(中行)满足更简单 \colorbox{metabg}{Boundary conditions} 从而更容易解决 箭头表示不同对象之间的依赖关系;  \highlight{蓝箭} 表示流匹配框架采用的关系。 那个 \colorbox{metabg}{Loss} 栏中列出学习 \colorbox{metabg}{Velocity field},其中CFM损失(中下行)是实际使用的. 下行列出了描述最简单的 FM 算法即时化 \cref{s:quick_tour}.   
+  }
+\label{fig:diagram}
+\end{figure}
+
+
+\subsection{衍生生成速度场}\label{sec:Deriving generating velocity fields}
+
+配备边际概率路径 $p_t$我们现在正在建造一个速度场 $u_t$ 生成 $p_t$。 。 。
+生成速度场 $u_t$ 表示数的平均值 \highlight{有条件的速度场} $u_t(x|x_1)$,以 \cref{fig:u_t},并满足: 
+\begin{equation}\label{e:u_t|1_generates_p_t|1}
+    u_{t}(\cdot|x_1) \text{ generates } p_{t|1}(\cdot|x_1).
+\end{equation}
+接下来, \highlight{边际速度场} $u_t(x)$,生成边际路径 $p_t(x)$,以 \cref{fig:marginal_u_t},通过条件速度场的平均值给出 $u_t(x|x_1)$ 跨目标实例: 
+\begin{equation}\label{e:u_t}
+    u_t(x) = \int u_t(x|x_1)p_{1|t}(x_1|x) \dd x_1. %
+\end{equation}
+为了用已知的术语表达上述等式,请回顾拜伊斯的规则 
+\begin{equation} 
+p_{1|t}(x_1|x) = \frac{p_{t|1}(x|x_1)q(x_1)}{p_t(x)},
+\end{equation}
+为所有人定义 $x$ 与 $p_t(x)>0$. \Cref{e:u_t} 可解释为有条件速度的加权平均值 $u_t(x|x_1)$,带有重量 $p_{1|t}(x_1|x)$ 表示目标样本的后概率 $x_1$ 根据当前样本 $x$。 。 。
+另一种解释: \eqref{e:u_t} 有条件的预期(见 \cref{sec:conditional_densities_and_expectations}) (中文(简体) ). 也就是说,如果 $X_t$ 这是 \emph{任何} 这样的RV $X_t\sim p_{t|1}(\cdot|X_1)$,或等同,联合分配 $(X_t,X_1)$ 有密度 $p_{t,1}(x,x_1)=p_{t|1}(x|x_1)q(x_1)$ 然后使用 \eqref{e:f_x_y_cond_y} 要写入 \eqref{e:u_t} 作为一个有条件的期望,我们得到
+\begin{equation}\label{e:u_t_cond_E}
+  u_t(x) = \E\brac{ u_t(X_t|X_1)  \, \vert \, X_t=x },
+\end{equation}
+这种解释有助于解释 $u_t(x)$ 作为最小方位近似值 $u_t(X_t|X_1)$ 给定 $X_t=x$,见 \cref{sec:conditional_densities_and_expectations}注: $X_t$ 输入 \eqref{e:u_t_cond_E} 通常是一种不同的房车, $X_t$ 由最终流模型定义 \eqref{e:flow_model},尽管它们有着相同的边际概率 $p_t(x)$. 
+
+\subsection{一般条件和边缘化的诡计}\label{s:general_conditioning_and_main_theorem}
+
+为了证明上面的构造是正确的 我们需要证明边际速度场 $u_t$ 从 \cref{e:u_t,e:u_t_cond_E} 生成边际概率路径 $p_t$ 从 \cref{e:p_t} 在温和的假设下。
+证明这一点的数学工具是质量保护定理(\cref{thm:continuity}) (中文(简体) ).
+接下来,让我们考虑一下稍作概括的设定,这将在文稿中有所帮助。
+特别是,通过条件化来构建有条件的概率路径和速度场没有什么特别之处。 $X_1=x_1$。 。 。
+如前所述\cite{tong2023improving},前一节的分析可以用来限制任意的房车 $Z\in\Real^m$ 带有 PDF $p_Z$。 。 。
+由此产生 \highlight{边际概率路径}
+\begin{equation}\label{e:p_t_general}
+    p_t(x) = \int p_{t|Z}(x|z) p_Z(z) dz,  %
+\end{equation}
+转而由 \highlight{边际速度场} 
+\begin{align}\label{e:u_t_general}
+   u_t(x) = \int u_t(x|z) p_{Z|t}(z|x) dz = \E\brac{u_t(X_t|Z) \ \vert \ X_t=x},
+\end{align}
+地点 $u_t(\cdot|z)$ 生成 $p_{t|Z}(\cdot|z)$, $p_{Z|t}(z|x) = \frac{p_{t|Z}(x|z)p_Z(z)}{p_t(x)}$ 根据贝叶斯的规则 $p_t(x)>0$,以及 $X_t\sim p_{t|Z}(
+\cdot|Z)$。 。 。
+自然,我们可以通过设定来恢复前几节的构造 $Z=X_1$。 。 。
+在证明主要结果之前,我们需要一些规律性假设,概括如下.
+\begin{myframe}
+\begin{assumption}\label{as:p_t}
+$p_{t|Z}(x|z)$ 这是 $C^1([0,1)\times \Real^d)$ 和 $u_t(x|z)$ 这是 $C^1([0,1)\times \Real^d,\Real^d)$ 作为函数 $(t,x)$。 。 。
+还有, $p_Z$ 已经得到了一定的支持,即, $p_Z(x)=0$ 某边框设置之外 $\Real^m$。 。 。
+终于 $p_t(x)>0$ 向所有人开放 $x\in\Real^d$ 和 $t\in[0,1)$.
+\end{assumption}    
+\end{myframe}
+这些是温和的假设。
+例如,人们可以证明 $p_t(x) > 0$ 找到条件 $z$ 这样 $p_Z(z)>0$ 和 $p_{t|Z}(\cdot|z)>0$。 。 。
+实际上,人们可以通过考虑 $(1-(1-t)\eps)p_{t|Z} + (1-t)\eps \gN(0,I)$ 专制的小国 $\eps > 0$。 。 。
+一个例子是: $p_{t|Z}(\cdot|z)$ 满足这个假设是路径 \eqref{e:condot_path},我们让 $Z=X_1$。 。 。
+我们现在准备说明主要结果:
+\begin{myframe}[nobreak=true]
+    \begin{theorem}[边缘化诡计]\label{thm:fm_main} 低于 \cref{as:p_t},如果 $u_t(x|z)$ 具有条件整合并生成条件概率路径 $p_t(\cdot|z)$,然后是边际速度场 $u_t$ 生成边际概率路径 $p_t$,为所有人 $t\in[0,1)$.
+\end{theorem}
+\end{myframe}
+在以上定理中, \emph{有条件的} 指从"大规模保护定理"中有条件的整合条件版本. \eqref{e:integrable}即:
+\begin{align}\label{e:conditional_integrable}
+    \int_0^1\int\int \norm{u_t(x|z)} p_{t|Z}(x|z) p_Z(x) dz \dd x \dd t &<  \infty.
+\end{align}
+\begin{proof} 
+其结果是核查了2000年6月30日大规模保护的两个条件。 \cref{thm:continuity}。 。 。
+先检查一下那对 $(u_t, p_t)$ 满足持续方程式 \eqref{e:continuity}。 。 。
+因为 $u_t(\cdot|x_1)$ 生成 $p_t(\cdot|x_1)$我们有
+\begin{align}\label{ea:marginal_trick_proof}
+\frac{\dd}{\dd t}p_t(x) &\,\overset{({i})}{=}    \int \frac{\dd}{\dd t}p_{t|Z}(x|z)p_Z(x)dz \\
+                   &\overset{({ii})}{=}  -\int \divv_x\brac{u_t(x|z) p_{t|Z}(x|z)} p_Z(z) dz\\
+                   &\,\overset{({i})}{=}   -\divv_x \int u_t(x|z) p_{t|Z}(x|z)p_Z(z) dz\\ 
+                   &\overset{({iii})}{=} -\divv_x \brac{u_t(x)p_t(x)}.
+\end{align}
+平等性(一)源于转换差别($\frac{\dd}{\dd t}$ 和 $\divv_x$根据Leibniz的统治,合并是有理由的。 $p_{t|Z}(x|z)$ 和 $u_t(x|z)$ 已经 $C^1$ 输入 $t,x$和事实 $p_Z$ 已设置了边框支持(因此,所有整齐功能都与边框组合的连续函数相同)。
+(二) 平等源于以下事实: $u_t(\cdot|z)$ 生成 $p_{t|Z}(\cdot|z)$ 和 \cref{thm:continuity}。 。 。
+平等(三)从乘数和除以 $p_t(x)$ (按假设严格为正数)和使用公式 \eqref{e:u_t_general} (单位:千美元) $u_t$。 。 。
+
+验证第二个和最后一个条件: \cref{thm:continuity}我们会证明 $u_t$ 是完整的 当地利普西茨。
+因为 $C^1$ 函数是本地的 Lipschitz, 只需检查 $u_t(x)$ 这是 $C^1$ 向所有人开放 $(t, x)$。 。 。
+这会从证实 $u_t(x|z)$ 和 $p_{t|Z}(x|z)$ 已经 $C^1$ 和 $p_t(x)>0$假设是存在的。
+还有, $u_t(x)$ 无法调和,因为 $u_t(x|z)$ 有条件的整合:
+\begin{align}
+    \int_0^1 \int \norm{u_t(x)}p_t(x) \dd x \dd t &\leq \int_0^1\int\int \norm{u_t(x|z)}p_{t|Z}(x|z)p_Z(z) dz \dd x \dd t  < \infty,
+\end{align}
+其中第一个不平等源于载体Jensen的不平等。
+\end{proof}
+
+
+
+
+
+
+
+\subsection{流匹配损失}\label{s:flow_matching_loss}
+
+确定目标速度后 $u_t$ 生成指定的概率路径 $p_t$ 从 $p$ 改为: $q$,缺失的成分是学习速度场模型的可牵引丢失函数 $u_t^\theta$ 尽可能靠近目标 $u_t$。 。 。
+直接声明丢失函数的一个主要障碍是计算目标 $u_t$ 无法实施,因为它要求在整个训练中被边缘化(即:结合 $x_1$ 输入 \cref{e:u_t} 或关于 $z$ 输入 \cref{e:u_t_general}) (中文(简体) ).
+幸运的是,一个家族 损失功能被称为 \highlight{布雷格曼差异} 提供无偏倚的渐变来学习 $u_t^\theta(x)$ 从 \emph{有条件} 速度 $u_t(x|z)$ 一个人
+
+\begin{wrapfigure}[10]{r}{0.27\textwidth}
+  \begin{center}    \includegraphics[width=0.25\textwidth]{assets/bregman.pdf}
+  \end{center}
+  \caption{布雷格曼分歧。}\label{fig:bregman}
+\end{wrapfigure}
+
+Bregman 测量两个矢量之间的差异 $u,v\in\Real^d$ 作为 
+\begin{equation}\label{e:bd}
+    D(u,v) \defe \Phi(u) - \brac{ \Phi(v) + \ip{u-v, \nabla \Phi(v)} },
+\end{equation}
+地点 $\Phi:\Real^d\too\Real$ 是一个严格对流函数定义于一些对流集 $\Omega\subset\Real^d$。 。 。
+如所示 \cref{fig:bregman},布雷格曼差异度量了 $\Phi(u)$ 和线性近似 $\Phi$ 围绕 $v$ 评估 $u$。 。 。
+由于线性近似是全球对流函数的下限,它坚持 $D(u,v)\geq 0$此外,作为 $\Phi$ 绝对是凸轮,因此 $D(u,v)=0$ 如果且只有在 $u=v$。 。 。
+布雷格曼最基本的差异是平方的欧氏距离 $D(u,v) = \norm{u-v}^2$,不选择 $\Phi(u)=\norm{u}^2$。 。 。
+使布雷格曼差异对流匹配有用的关键属性是它们相对于第二个参数的梯度是 \emph{芬芳无变} \citep{holderrieth2024gm}:
+\begin{equation}\label{e:bd_affine_grad}
+    \nabla_v D(au_1 + bu_2, v) = a\nabla_v D(u_1,v) + b\nabla_v D(u_2,v), \text{ for any } a+b=1,
+\end{equation}
+因为它可以从 \cref{e:bd}。阴向偏移使我们可以用梯度转换预期值如下: 
+\begin{equation}\label{e:swap_grad_and_exp}
+    \nabla_v D(\mathbb{E}[Y], v) = \mathbb{E}[\nabla_v D(Y, v)]\, \text{ for any RV } Y\in\mathbb{R}^d.
+\end{equation}
+
+那个 \highlight{流匹配损失} 利用布雷格曼的分歧来扭转我们学习的速度 $u_t^\theta(x)$ 在目标速度上 $u_t(x)$ 沿概率路径 $p_t$:
+\begin{equation}\label{e:fm_loss}
+  \gL_{\FM}(\theta) = \E_{t, X_t\sim p_t} D(u_t(X_t), u_t^\theta(X_t)), %
+\end{equation}
+时间 $t \sim U[0,1]$。 。 。
+然而,如上所述,目标速度 $u_t$ 无法拖动,因此上述损失无法按原样计算。
+相反,我们认为 简单和可拉动 \highlight{有条件的流匹配(CFM)损失}:
+\begin{equation}\label{e:cfm_loss_main}
+    \gL_{\CFM}(\theta) = \E_{t, Z, X_t\sim p_{t|Z}(\cdot|Z)} D(u_t(X_t|Z), u_t^\theta(X_t)). %
+\end{equation}
+这两种损失在学习上是相等的,因为它们的梯度吻合 \citep{holderrieth2024gm}:
+\begin{myframe}
+\begin{theorem}\label{thm:cfm}
+    流匹配损失和有条件流匹配损失的梯度吻合:
+    \begin{equation}
+        \nabla_\theta \gL_{\FM}(\theta) = \nabla_\theta \gL_{\CFM}(\theta).
+    \end{equation}
+    特别是有条件的流匹配损失最小化是边际速度 $u_t(x)$.
+\end{theorem}
+\end{myframe}
+\begin{proof}
+证据采用直接计算法:
+    \begin{align*}
+    \nabla_\theta \gL_{\FM}(\theta) &= \nabla_\theta\E_{t, X_t\sim p_t} D(u_t(X_t), u_t^\theta(X_t))\\
+&= \E_{t, X_t\sim p_t}\nabla_\theta D(u_t(X_t), u_t^\theta(X_t))\\
+&\overset{(i)}{=} \E_{t, X_t\sim p_t}\nabla_v D(u_t(X_t), u_t^\theta(X_t))\nabla_\theta u_t^\theta(X_t)\\
+&\overset{ \eqref{e:u_t_general}}{=} \E_{t, X_t\sim p_t}\nabla_v D(\textcolor{metablue}{\E_{Z\sim p_{Z|t}(\cdot|X_t)}\brac{\textcolor{black}{u_t(X_t|Z)}}}, u_t^\theta(X_t))\nabla_\theta u_t^\theta(X_t)\\
+&\overset{({ii})}{=} \E_{t, X_t\sim p_t}\textcolor{metablue}{\E_{Z\sim p_{Z|t}(\cdot|X_t)}\brac{\textcolor{black}{\nabla_v D(u_t(X_t|Z), u_t^\theta(X_t))\nabla_\theta u_t^\theta(X_t)}}}\\
+&\overset{(iii)}{=} \E_{t, X_t\sim p_t}\E_{Z\sim p_{Z|t}(\cdot|X_t)}[\nabla_\theta D(u_t(X_t|Z), u_t^\theta(X_t))]\\
+&\overset{(iv)}{=} \nabla_\theta \E_{t, Z\sim q, X_t\sim p_{t|Z}(\cdot|Z)}[D(u_t(X_t|Z), u_t^\theta(X_t))]\\
+&= \nabla_\theta \mathcal{L}_{\text{CFM}}(\theta)
+\end{align*}
+在(一)、(三)中,我们使用了链式规则;(二)从 \cref{e:swap_grad_and_exp} 有条件适用 $X_t$(四) 我们使用贝叶斯的规则。
+\end{proof}
+
+
+\paragraph{布雷格曼对学习有条件期望的分歧.} \Cref{thm:cfm} 利用布雷格曼的分歧来学习下文所述的有条件期望,是一个更普遍的结果的具体实例。 它将在整个手稿中使用,并为流匹配之后的所有可扩展损失提供依据:
+
+\begin{myframe}
+    \begin{proposition}[Bregman 学习有条件期望的差异]\label{prop:bregman_gradient}
+        让 $X\in\gS_X,Y\in\gS_Y$ 状态空格上的 RV $\gS_X,\gS_Y$ 和 $g:\Real^p\times \gS_X\too \Real^n$, $(\theta,x)\mapsto g^\theta(x)$时, $\theta\in \Real^p$ 表示可学习的参数。 让 $D_x(u,v)$, $x\in \gS_X$ 成为布雷格曼在对流集合上的偏差 $\Omega\subset \Real^n$ 包含图像的 $f$接下来
+        \begin{equation}
+            \textcolor{black}{\nabla_\theta} \E_{X,Y} D_X \parr{ \textcolor{metablue}{Y}, g\textcolor{black}{^\theta}(X) } = \textcolor{black}{\nabla_\theta} \E_X D_X \parr{ \textcolor{metablue}{\E\brac{ Y \, \vert \, X}}, g\textcolor{black}{^\theta}(X) }.
+        \end{equation}
+        特别是,为所有人 $x$ 与  $p_X(x)>0$全球最低限度 $g^\theta(x)$ w.r.t.~$\theta$ 满意 
+        \begin{equation}
+            g\textcolor{black}{^\theta}(x) = \textcolor{black}{\E \brac{ Y \ \vert \ X=\textcolor{black}{x} }}.
+        \end{equation}
+    \end{proposition}
+\end{myframe}
+\pagebreak
+\begin{proof}
+  我们假设 $g^\theta$ 是不同的 w.r.t. ~$\theta$ 和分配 $X$ 和 $Y$,还有 $D_x$,以及 $g$ 允许转换区分和融合,发展:
+    \begin{align*}
+        \nabla_\theta \E_{X,Y} D_X \parr{ Y, g^\theta(X) } &\overset{({i})}{=}  \E_X \brac{ \textcolor{metablue}{ \E \brac { \textcolor{black}{ \nabla_v D_X \parr{ Y, g^\theta(X) } \nabla_\theta g^\theta(X)} \ \vert 
+ \ X } } }\\
+        &\overset{({ii})}{=} \E_{X} \brac{ \nabla_v D_X \parr{ \textcolor{metablue}{\E\brac{ \textcolor{black}{Y} \ \vert \ X}}, g^\theta(X) } \nabla_\theta g^\theta(X) } \\
+        &\overset{({iii})}{=} \E_{X} \brac{ \nabla_\theta D_X \parr{ \textcolor{metablue}{\E\brac{ \textcolor{black}{Y} \ \vert \ X}}        
+        , g^\theta(X) } } \\
+        &\,\,= \nabla_\theta  \E_{X}  D_X \parr{ \textcolor{metablue}{\E\brac{ \textcolor{black}{Y} \ \vert \ X}}, g^\theta(X) },
+    \end{align*}
+    (一) 遵循连锁规则和期望的塔楼财产 \eqref{e:tower}。 。 。
+(二) 平等: \eqref{e:swap_grad_and_exp}。 。 。
+平等(三)再次使用连锁规则.
+最后,每个 $x\in\gS_X$ 与 $p_X(x)>0$ 我们可以选择 $g^\theta(x)=\E\brac{Y|X=x}$,获取 $\E_X D_X \parr{ \textcolor{black}{\E\brac{ Y \ \vert \ X}}, g\textcolor{black}{^\theta}(X) } = 0$,这必须是全球最低限度的 $\theta$.
+\end{proof}
+\Cref{thm:cfm} 很容易显示于  \cref{prop:bregman_gradient} 通过作出选择 $X=X_t$, $Y=u_t(X_t|Z)$, $g^\theta(x)=u_t^\theta(x)$,并假定 $t \sim U[0,1]$.
+
+
+\paragraph{一般分布时间} FM损失的一个有用的变化是样本时间 $t$ 除制服外,还有别的配给。
+具体考虑 $t\sim \omega(t)$时, $\omega$ 是一个 PDF 结束 $[0,1]$。 。 。
+这导致以下加权目标:
+\begin{equation}
+    \gL_{\CFM} (\theta) = \E_{t\sim \textcolor{metablue}{\omega}, Z, X_t} D(u_t(X_t|Z),u_t^\theta(X_t)) = \E_{t\sim U, Z, X_t} \textcolor{metablue}{\omega(t)} D(u_t(X_t|Z),u_t^\theta(X_t)).
+\end{equation}
+虽然数学等同,但取样 $t\sim \omega$ 导致比使用权重更好的性能 $\omega(t)$ 在大型图像生成任务中 \citep{esser2024scaling}. 
+
+
+\subsection{用有条件的流量解决有条件的生成}\label{s:conditional_flows} 
+
+
+到目前为止,我们已经减少了训练流模型的问题 $u_t^\theta$ 以: (一) 找到有条件的概率路径 $p_{t|Z}(x|z)$ 生成边际概率路径 $p_t(x)$ 满足 \eqref{e:p_q_interp}. (二) 查找有条件的速度场 $u_t(x|z)$ 生成条件概率路径。 (三) 使用有条件的流匹配损失的列车(见 \cref{e:cfm_loss_main}) (中文(简体) ). 我们现在讨论关于如何采取(一)和(二)步骤的具体备选方案, \ie,设计这样的条件概率路径和速度场。
+
+
+
+
+
+我们现在将提出一种灵活的方法,利用特定的构筑物,设计这种有条件的概率路径和速度场。 \highlight{有条件流}设想如下: %
+\emph{定义} 流模型 $X_{t|1}$ (类似于 \eqref{e:flow_model}满足边界条件 \eqref{e:p_t_cond_boundary},并提取速度场 $X_{t|1}$ 差别  \eqref{e:u_from_psi}。 。 。
+这个过程定义了两者 $p_{t|1}(x|x_1)$ 和 $u_t(x|x_1)$。 。 。
+详细定义 \highlight{有条件流量模式}
+\begin{equation}
+    X_{t|1} = \psi_t(X_0|x_1), \quad \text{ where } X_0\sim \pi_{0|1}(\cdot\,|\, x_1), %
+\end{equation}    
+地点 $\psi:[0,1)\times \Real^d \times \Real^d \too \Real^d$ 是一个 \highlight{有条件流} 定义
+    \begin{equation}\label{e:psi}
+    \psi_t(x|x_1) = \begin{cases}
+        x & t=0 \\
+        x_1 & t=1
+    \end{cases}, %
+\end{equation}
+滑动 $(t, x)$中,并带有二价态 $x$。 。 。
+(这里的烟雾表示所有衍生物 $\psi_t(x|x_1)$ 关于 $t$ 和 $x$ 存在且连续 : $C^\infty([0,1)\times \Real^d,\Real^d)$) (中文(简体) ). 这些条件可以进一步放宽,以便: $C^2([0,1)\times \Real^d,\Real^d)$ 以牺牲简单为代价。 )
+推进公式 \eqref{e:push-forward_p} 定义概率密度 $X_{t|1}$ 作为 
+\begin{equation}\label{e:p_t|1}
+    p_{t|1}(x|x_1) \defe \brac{\psi_t(\cdot | x_1)_\sharp \pi_{0|1}(\cdot|x_1)}(x),
+\end{equation}
+虽然我们在实际优化CFM损失时不需要这种表达方式,但理论上用来表明 $p_{t|1}$ 满足两个边界条件 \eqref{e:p_t_cond_boundary}。 。 。
+首先,根据 \eqref{e:psi}, $\psi_0(\cdot|x_1)$ 是身份图,保存 $\pi_{0|1}(\cdot|x_1)$ 保存完好的时间 $t=0$。 。 。
+第二,我们... $\psi_1(\cdot|x_1)=x_1$ 是常数映射,将所有概率质量集中在 $x_1$ 作为 $t\too 1$。 。 。
+此外,注意到: $\psi_t(\cdot|x_1)$ 是一种平滑的二面体态 $t\in [0,1)$。 。 。
+因此,通过流量和速度场的等同性(\cref{sec:equivalence_flows_velocities}),存在独特的平滑条件速度场(见 \cref{e:u_from_psi}形式:
+\begin{equation}\label{e:psi_and_u}
+    u_t(x|x_1) = \dot{\psi}_t(\psi_t^{-1}(x|x_1)|x_1).
+\end{equation}
+总而言之:我们进一步减少了寻找有条件路径和相应的生成速度的任务,以便简单地建立有条件的流量。 $\psi_{t}(\cdot|x_1)$ 满意 \eqref{e:psi}.  %
+内 \cref{s:kinetic_optimal} 我们会选一个特别简单的  $\psi_t(x|x_1)$ 带有一些可取的属性(有条件的优化运输流量),从而导致标准流匹配算法,如 \cref{section:intro},并在 \cref{sec:affine_conditional_flows} 我们将讨论一个特定和众所周知的有条件流家庭,即包括扩散模型文献中的一些已知例子的产物流。 内 \cref{s:fm_non_euclidean} 我们将使用有条件的流量来定义多面匹配的流量,以显示这一方法的灵活性。 
+
+
+\subsubsection{重新讨论有条件的流匹配损失}
+
+让我们重温一下CFM的损失 \eqref{e:cfm_loss_main} 设置 $Z=X_1$ 并使用有条件的流量方法来定义条件概率路径和速度, 
+\begin{align}\nonumber
+    \gL_{\CFM}(\theta) &= \E_{t, X_1, X_t\sim p_t(\cdot|X_1)}  D\parr{u_t(X_t|X_1), u_t^\theta(X_t)} \\  \label{e:cfm_psi}  &\overset{\eqref{e:law_of_uncon_stat}}{=} \E_{t, (X_0,X_1)\sim \pi_{0,1}} D\parr{ \dot{\psi}_t(X_0|X_1), u_t^\theta(X_t)}
+\end{align}
+在第二个平等中,我们使用了无意识统计师法 $X_t=\psi_t(X_0|X_1)$ 和 
+\begin{equation}\label{e:u_t_X_t_cond_X_1}
+ u_t(X_t|X_1) \overset{\eqref{e:psi_and_u}}{=} \dot{\psi}_t\parr{
+ \psi_t^{-1}\parr{ \psi_t\parr{X_0 | X_1} \big| X_1} \Big | X_1
+ } = \dot{\psi}_t(X_0|X_1).  
+\end{equation}
+损失的最小化者 \eqref{e:cfm_psi} 根据 \cref{prop:bregman_gradient} 形式如下: \citep{liu2022flow},
+\begin{equation}\label{e:u_t_dpsi}
+    u_t(x) = \E\brac{\dot{\psi}_t(X_0|X_1) \, \Big \vert \, X_t=x}.
+\end{equation}
+
+
+在那个 \fmlibrary{} 联合国 \texttt{ProbPath} 对象定义概率路径。 此概率路径可在( C)$t$, $X_0$, $X_1$获得 $X_t$ 和 $\dot{\psi}_t(X_0|X_1)$。然后,我们可以计算出 Monte Carlo 对CFM损失的估计 $\gL_{\CFM}(\theta)$。与CFM目标相关的训练循环实例如下: \cref{ex:cfm_loss}.
+
+\begin{pbox}[label={ex:cfm_loss}]{有条件流匹配(CFM)损失的训练}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+import torch
+from flow_matching.path import ProbPath
+from flow_matching.path.path_sample import PathSample
+
+path: ProbPath = ...  # The flow_matching library implements the most common probability paths
+velocity_model: torch.nn.Module = ...  # Initialize the velocity model
+optimizer = torch.optim.Adam(velocity_model.parameters())
+
+for x_0, x_1 in dataloader:  # Samples from $\pi_{0,1}$ of shape [batch_size, *data_dim]
+    t = torch.rand(batch_size)  # Randomize time $t \sim U[0,1]$
+    sample: PathSample = path.sample(t=t, x_0=x_0, x_1=x_1) 
+    x_t = sample.x_t
+    dx_t = sample.dx_t  # dX_t is $\dot{\psi}_t(X_0|X_1)$.
+    # If $D$ is the Euclidean distance, the CFM objective corresponds to the mean-squared error
+    cfm_loss = torch.pow(velocity_model(x_t, t) - dx_t, 2).mean()  # Monte Carlo estimate
+    optimizer.zero_grad()
+    cfm_loss.backward()
+    optimizer.step()
+\end{minted}
+\end{pbox}
+
+\pagebreak
+\subsubsection{从有条件流量中构建概率路径的边际化工具}
+
+接下来,我们引入了从有条件流量中构建的概率路径的边际化技巧版本.
+为此,请注意,如果 $\pi_{0|1}(\cdot|x_1)$ 这是 $C^1$,则 $p_t(x|x_1)$ 也为 $C^1$ 建筑; $u_t(x|x_1)$ 如果 
+\begin{equation}\label{e:psi_integrable}
+    \E_{t, (X_0,X_1)\sim \pi_{0,1}} \norm{\dot{\psi}_t(X_0|X_1)}  < \infty.
+\end{equation}
+因此,通过设置 $Z=X_1$,以下推论为: \cref{thm:fm_main} 获取。
+\begin{myframe}
+    \begin{corollary}\label{cor:cond_flows} 假设 $q$ 已获得援助, $\pi_{0|1}(\cdot|x_1)$ 这是 $C^1(\Real^d)$ 对有些人来说,绝对是积极的 $x_1$ 与 $q(x_1)>0$,以及 $\psi_t(x|x_1)$ 是有条件的流满足方程 \eqref{e:psi} 和 \eqref{e:psi_integrable}。接下来 $p_{t|1}(x|x_1)$ 和 $u_{t}(x|x_1)$中定义 \eqref{e:p_t|1} 和 \eqref{e:psi_and_u}分别定义边际速度场 $u_t(x)$ 生成边际概率路径 $p_t(x)$ 内插 $p$ 和 $q$.
+\end{corollary}
+\end{myframe}
+\begin{proof}
+  若为 $\pi_{0|1}(\cdot|x_1)>0$ 给一些 $x_1\in\Real^d$ 这样 $q(x_1)>0$,由此可见 $p_{t|1}(x|x_1)>0$ 向所有人开放 $x\in \Real^d$ 并且已经 $C^1([0,1)\times \Real^d)$ (见 \eqref{e:p_t|1} 和 \eqref{e:push-forward_p} (定义)。
+还有, $u_t(x|x_1)$ (定义于 \eqref{e:psi_and_u}平滑且满足
+    \begin{align*}
+        \int_0^1\int \norm{u_t(x|x_1)} p_{t|1}(x|x_1)q(x_1)\dd x_1 \dd x \dd t 
+        &\,\,= \E_{t, X_1\sim q, X_t\sim p_{t|1}(\cdot|X_1)}\norm{u_t(X_{t}|X_1)} \\
+        & \overset{\eqref{e:law_of_uncon_stat}}{=} \E_{t, X_1\sim q, X_0\sim \pi_{0|1}(\cdot|X_1)} \norm{u_t(\psi_t(X_0|X_1)|X_1)} \\
+        &\overset{\eqref{e:u_t_X_t_cond_X_1}}{=}
+        \E_{t, (X_0,X_1)\sim \pi_{0,1}} \norm{\dot{\psi}_t(X_0|X_1)}\\
+        &\,\,\,\,< \infty.
+    \end{align*}
+    因此, $u_t(x|x_1)$ 有条件的整合(见 \eqref{e:conditional_integrable}) (中文(简体) ).
+以 \cref{thm:fm_main},边缘 $u_t$ 生成 $p_t$。 。 。
+因为 $p_{t|1}(x|x_1)$ 定义 \eqref{e:p_t|1} 满意 \eqref{e:p_t_cond_boundary},由此可见 $p_t$ 内插 $p$ 和 $q$.
+\end{proof}
+此定理将被用作显示特定选择条件流量导致边际速度的工具 $u_t(x)$ 生成边际概率路径 $p_t(x)$.
+
+
+
+\begin{figure}
+\begin{equation*}\renewcommand{\arraystretch}{1.5}
+    \begin{matrix}
+        \\ p_t(x) = \\  u_t(x) =
+    \end{matrix} \  \overset{X_1\text{ conditioning}}{\overset{\includegraphics[width=0.25\textwidth]{assets/x1_cond.pdf}}{\begin{matrix}
+    \psi_t(X_0|x_1) \sim p_{t|1}(\cdot|x_1)  \\
+    \int \textcolor{metablue}{p_{t|1}(x|x_1)}q(x_1)\dd x_1 \\
+    \E \brac{ \textcolor{metablue}{u_{t}(X_t|X_1)} \vert X_t=x }
+    \end{matrix}
+    }} \ \begin{matrix}
+      \\   = \\  =
+    \end{matrix} \ \overset{X_0\text{ conditioning}}{\overset{\includegraphics[width=0.25\textwidth]{assets/x0_cond.pdf}}{
+    \begin{matrix}
+    \psi_t(X_1|x_0) \sim p_{t|0}(\cdot|x_0)  \\
+    \int \textcolor{metablue}{p_{t|0}(x|x_0)}p(x_0)\dd x_1 \\
+        \E \brac{ \textcolor{metablue}{u_{t}(X_t|X_0)} \vert X_t=x }
+    \end{matrix}
+    }} \ \begin{matrix}
+         \\ = \\  =
+    \end{matrix} \ \overset{(X_0,X_1)\text{ conditioning}}{\overset{\includegraphics[width=0.25\textwidth]{assets/x0_x1_cond.pdf}}{\begin{matrix} 
+    \psi_t(x_0,x_1) \sim p_{t|0,1}(\cdot|x_0,x_1) \\
+    \int \textcolor{metablue}{p_{t|0,1}(x|x_0,x_1)}\pi_{0,1}(x_0,x_1)\dd x_0 \dd x_1 \\
+    \E \brac{ \textcolor{metablue}{u_{t}(X_t|X_0,X_1)} \vert X_t=x }\end{matrix}}}
+\end{equation*}
+  \caption{在流匹配和路径设计中与相应的有条件流量不同形式的调节. 当有条件的流量是二价态时,所有构造都是等效的. 当它们不是时,需要额外条件来验证边际速度产生边际路径,参见文字更多细节. }\label{fig:conditioning}
+\end{figure}
+
+\pagebreak
+\subsubsection{有条件的流与其他条件}
+不同的条件选择 $Z$ 已经存在,但基本上都相当。 %
+如所示\cref{fig:conditioning},主要选项包括固定目标样本 $Z=X_1$ \citep{lipman2022flow},来源样本 $Z=X_0$ \citep{esser2024scaling}双侧 $Z=(X_0, X_1)$~\citep{albergo2022building,liu2022flow,pooladian2023multisample,tong2023improving}。 。 。
+
+
+
+
+让我们集中处理两个方面的情况 $Z=(X_0, X_1)$. 遵循上述FM蓝图,我们现在正在寻找一条有条件的概率路径 $p_{t|0,1}(x|x_0,x_1)$ 和相应的生成速度 $u_t(x|x_0,x_1)$ 这样 
+\begin{equation}\label{e:si_boundary_constraints}
+    p_{0|0,1}(x|x_0,x_1)=\delta_{x_0}(x), \text{ and } p_{1|0,1}(x|x_0,x_1)=\delta_{x_1}(x).
+\end{equation}
+我们将保持讨论形式,因为它需要使用三角洲功能 $\delta$ 以及我们迄今现有的推论只涉及概率密度(而不是一般分布)。 为了建立这样一个道路,我们可以考虑: \highlight{插点}  \citep{albergo2022building} 定义 $X_{t|0,1}=\psi_t(x_0,x_1)$ 函数 $\psi:[0,1]\times\Real^d\times\Real^d\too \Real^d$ 满足条件 \eqref{e:psi},
+\begin{equation}\label{e:si_interpolation}
+    \psi_t(x_0,x_1) = \begin{cases}
+        x_0 & t=0 \\ x_1 & t=1.
+    \end{cases}
+\end{equation}
+因此, $\psi_t(\cdot,x_1)$ 推进 $\delta_{x_0}(x)$ 改为: $\delta_{x_1}(x)$。我们现在和以前一样,确定条件概率路径
+\begin{equation}%
+    p_{t|0,1}(\cdot|x_0,x_1) \defe \psi_t(\cdot,x_1)_\sharp \delta_{x_0}(\cdot)
+\end{equation}
+满足边界限制的 \eqref{e:si_boundary_constraints}. \cite{albergo2022building}'s  \highlight{切变插件} 定义为: 
+\begin{equation}
+    X_t=\psi_t(X_0,X_1)\sim p_t(\cdot)=\int p_{t|0,1}(\cdot|x_0,x_1)\pi_{0,1}(x_0,x_1)\dd x_0 \dd x_1.
+\end{equation} %
+其次,此路径的有条件速度也可以用 \eqref{e:u_from_psi} 给予
+\begin{equation}
+    u_t(x|x_0,x_1) = \dot{\psi}_t(x_0,x_1)
+\end{equation}
+仅用于 $x=\psi_t(x_0,x_1)$。 。 。
+暂时忽略了附加条件 \Cref{thm:fm_main} 现在可能意味着 边际速度产生 $p_t(x)$ 这是
+\begin{align*}
+    u_t(x) &= \E\brac{u_t(X_t|X_0,X_1) \, \vert \, X_t=x} \\
+    &= \E\brac{\dot{\psi}_t(X_0,X_1) \, \vert \, X_t=x},
+\end{align*}
+导致与 $X_1$-有条件的案件 \eqref{e:u_t_dpsi},但有一个看起来更 允许有条件的流量 $\psi_t(x_0,x_1)$ 它现在只需要成为内插剂 就会削弱更严格的双向性条件 然而,更仔细的审视表明,还需要一些额外条件来制定 $u_t(x)$ 生成速度 $p_t(x)$ 和简单的插值(按 \eqref{e:si_interpolation}) 不足以保证这一点,即使有额外的平滑条件,也不足以保证这一点。 \Cref{thm:fm_main}。 。 。
+看这个,考虑一下
+\begin{equation*} 
+\psi_t(x_0,x_1) = \parr{1-2t}_+^\tau x_0 + \parr{2t - 1}_+^\tau x_1, \text{ where } (s)_+=\text{ReLU}(s), \tau > 2, 
+\end{equation*}
+a $C^2([0,1])$ 将所有概率质量集中在位置的插值( 时间) $0$ 时间 $t=0.5$ 向所有人开放 $x_0,x_1$这是 $\sP(X_{\frac{1}{2}}=0) = 1$因此,假设 $u_t(x)$ 确实是生成 $p_t(x)$ 其边际 $t=\frac{1}{2}$ 这是 $\delta_0$ 由于流既包括马尔科维亚语(例如: \eqref{e:flow_is_markov}和决定它的边际 必须是三角函数 所有人 $t>0.5$ 导致矛盾 $X_1=\psi_1(X_0,X_1)\sim q$,一般不是三角形函数。 \citet{albergo2022building} 和 \citet{liu2022flow} 提供一些额外条件,以保证 $u_t(x)$ 确实是鹅 $p_t(x)$ 但这些条件与条件相比比较难核实。 \Cref{thm:fm_main}下面我们将展示如何实际检查 \Cref{thm:fm_main} 以确认所关注的特定路径将保证由各自边际速度产生。
+
+不过,当 $\psi_t(x_0,x_1)$ 此外,还有一种二价态 $x_0$ 固定费用 $x_1$,并在 $x_1$ 固定费用 $x_0$,这三种构造导致相同的边际速度,由 \eqref{e:u_t_dpsi},和相同的边际概率路径 $p_t$,定义 $X_t=\psi_t(X_0,X_1)=\psi_t(X_0|X_1)=\psi_t(X_1|X_0)$,见图 \ref{fig:conditioning}.
+
+
+
+
+
+
+
+
+\subsection{优化运输和线性有条件流}\label{s:kinetic_optimal}
+我们现在问:如何找到有用的有条件流 $\psi_t(x|x_1)$一种办法是选择它作为自然成本功能的最小化器,理想的是具有一些理想的属性.
+这种成本功能的一个流行例子是动态优化运输的四元成本问题~\citep{villani2009optimal,villani2021topics,peyre2019computational}正式改为
+\begin{subequations}\label{e:optimal_transport}
+    \begin{align}
+    (p_t^\star, u_t^\star) = \argmin_{p_t,u_t} & \int_0^1 \int \norm{u_t(x)}^2 p_t(x) \dd x \dd t &\text{(Kinetic Energy)}\label{e:kinetic_energy}\\
+    \text{s.t. }                               & p_0=p, p_1=q                               &\text{(interpolation)}\label{e:ot_boundary}\\
+                                               & \frac{\dd}{\dd t} p_t + \divv(p_t u_t) =0.      &\text{(continuity equation)}\label{e:ot_continuity_equation}
+    \end{align} 
+\end{subequations} 
+
+那个 $(p_t^\star,u_t^\star)$ 上定义流量( 通过 \cref{e:flow}带有表格 
+\begin{equation}
+    \psi^\star_t(x) = t\phi(x) + (1-t)x, 
+\end{equation}
+名为 \highlight{OT 流离失所问题}~\citep{mccann1997convexity}时, $\phi:\Real^d\too\Real^d$ 是最佳交通地图。
+OT 迁移插件也解决了流匹配问题 \eqref{prob:gen_flow} 通过定义随机变量
+\begin{equation}
+    X_t = \psi_t^\star(X_0)\sim p^\star_t \quad \text{ when } \quad  X_0 \sim p.
+\end{equation}
+优化运输配方促进直样轨迹 
+\begin{equation*}
+  X_t=\psi^\star_t(X_0)=X_0 + t(\phi(X_0)-X_0),
+\end{equation*}
+具有恒定速度 $\phi(X_0)-X_0$,一般比较容易与ODE 解析器进行样本,特别是目标样本 $X_1$ 这里完全可以用欧勒方法的单步溶解 \eqref{e:euler_method}。 。 。
+
+我们现在可以尝试插入我们的边际速度公式(\cref{e:u_t_dpsi})进入优化运输问题 \eqref{e:optimal_transport} 并寻找最佳 $\psi_t(x|x_1)$虽然这似乎是一个挑战,但我们可以找到一个连接Kinetic Energy的连接点。  \citep{liu2022flow}: 
+\begin{align}
+    \int_0^1 \E_{X_t\sim p_t} \norm{u_t(X_t)}^2 \dd t &= \int_0^1 \E_{X_t\sim p_t} \norm{\E\brac{\dot{\psi}_t(X_0|X_1) \, \big\vert \ X_t}}^2 \dd t \\
+    &\overset{(i)}{\leq} \int_0^1 \E_{X_t\sim p_t} \E\brac{\norm{\dot{\psi}_t(X_0|X_1)}^2 \, \Big\vert \ X_t} \dd t \\ \label{e:ke_bound}
+    &\overset{(ii)}{=} \E_{(X_0,X_1)\sim \pi_{0,1}}\int_0^1 \norm{\dot{\psi}_t(X_0|X_1)}^2 \dd t,
+\end{align}
+在(一)我们使用了Jensen的不平等,在(二)我们使用了有条件期望的塔楼财产(见 \cref{e:tower})和切换集成 $t$ 和期望。 瞷琌 \eqref{e:ke_bound} 每一项目可逐一尽量减少 $(X_0,X_1)$ - 这导致以下变化问题: $\gamma_t=\psi_t(x|x_1)$:
+\begin{subequations}
+    \begin{align}
+    \min_{\gamma:[0,1]\too\Real^d} &\quad \int_0^1 \norm{\dot{\gamma}_t}^2 \dd t\\
+    \text{s.t.} &\quad \gamma_0 = x, \gamma_1 = x_1.
+    \end{align}
+\end{subequations}
+这个问题可以用 Euler-Lagrange 方程解决~\citep{gelfand2000calculus},在这种情况下采取的形式为: $\frac{d^2}{\dd t^2}{\gamma}_t=0$。 。 。
+通过纳入边界条件,我们获得最小化器:
+\begin{equation}\label{e:linear}
+    \psi_t(x|x_1) =  t x_1 + (1-t)x.
+\end{equation}  
+请注意,虽然不受限制,但这种选择是: $\psi_t(x|x_1)$ 是一种二价态 $x$ (单位:千美元) $t\in [0,1)$ 和滑动 $t,x$,根据有条件流的要求。
+
+\pagebreak
+可以得出若干结论:
+\begin{enumerate}
+    \item 线性条件流最小化 Kinetic 能量在 \emph{全部} 有条件流。 
+    \item 如果目标 $q$ 包含一个 \emph{单人} 数据点  $q(x)=\delta_{x_1}(\cdot)$ 我们有线性有条件的流量 \eqref{e:linear} 是最佳运输工具 \citep{lipman2022flow}事实上,在这种情况下 $X_t=\psi_t(X_0|x_1)\sim p_t$ 和 $X_0=\psi^{-1}(X_t|x_1)$ 是函数 $X_t$ 也就是说 $\E\brac{\dot{\psi}_t(X_0|x_1) \, \big\vert \ X_t}=\dot{\psi}_t(X_0|x_1)$ 因此(二) 成为平等。
+
+    \begin{myframe}
+\begin{theorem}\label{thm:cond_ot}
+    若为 $q=\delta_{x_1}$,然后是动态OT问题 \eqref{e:optimal_transport} 拥有由OT流离失所的内在因素提供的分析解决办法 \eqref{e:linear}.
+\end{theorem}    
+\end{myframe} 
+    \item 插入线性条件流 \eqref{e:ke_bound} 我们得到 
+    \begin{equation}\label{e:KE_leq_coupling}
+        \int_0^1 \E_{X_t\sim p_t} \norm{u_t(X_t)}^2 \dd t \leq \E_{(X_0,X_1)\sim \pi_{0,1}} \int_0^1 \norm{X_1-X_0}^2 \dd t
+    \end{equation}
+    显示边际速度的 Kinetic 能量 $u_t(x)$ 并不大于原始组合 $\pi_{0,1}$ \citep{liu2022flow}.
+\end{enumerate}
+条件流量在 \eqref{e:linear} 特别是亲缘关系,并因此促使调查家庭。 \emph{丝线} 有条件流, 接下来讨论 。  
+
+
+
+
+
+
+
+
+\subsection{附带条件的流}\label{sec:affine_conditional_flows}
+
+在上一节中,我们发现了线性(条件-OT)流量,作为最小化到Kinetic 能量的极限。 \emph{全部} 有条件流。 线性有条件流是一个特定的例子,即: \emph{附带条件的流}本节探讨。  
+\begin{equation}\label{e:psi_affine}
+    \psi_t(x|x_1) = \alpha_t x_1 + \sigma_t x,
+\end{equation}
+地点 $\alpha_t,\sigma_t : [0,1] \to [0,1]$ 是满足的平滑函数 
+\begin{equation}\label{e:scheduler}
+  \alpha_0=0=\sigma_1, \text{ } \alpha_1=1=\sigma_0, \text{ and } \dot{\alpha}_t,-\dot{\sigma}_t>0 \text{ for } t\in(0,1).
+\end{equation} 
+我们叫对子 $(\alpha_t,\sigma_t)$ a \emph{调度器}。 。 。
+以上衍生条件确保 $\alpha_t$ 绝对是单调增长,而 $\sigma_t$ 绝对是单调的下降。
+有条件流 \eqref{e:psi_affine} 是一个简单的折叠图 $x$ 每人 $t\in[0,1)$,满足条件 \eqref{e:psi}。 。 。
+相关的边际速度场 \eqref{e:u_t_dpsi} 这是
+\begin{equation}\label{e:u_t_affine}
+    u_t(x) = \E\brac{ \dot{\alpha}_t X_1 + \dot{\sigma}_t X_0 \vert X_t=x }.
+\end{equation}
+由于 \cref{cor:cond_flows},我们可以证明,如果使用独立的耦合 和光滑和严格的正源密度 $p$ 以有限的第二瞬间 -- 例如高斯人 $p = \gN(\cdot|0,I)$那时 $u_t$ 生成一个概率路径 $p_t$ 内插 $p$ 和 $q$。 。 。
+我们正式声明这个结果,对于流匹配应用程序来说意义重大,如下定理. 
+\begin{myframe}
+    \begin{theorem}
+      假设 $q$ 已获得援助, $p$ 这是 $C^1(\Real^d)$ 绝对是正密度 有限的第二瞬间 两者通过独立结合 $\pi_{0,1}(x_0,x_1)=p(x_0)q(x_1)$。 。 。
+让 $p_t(x)=\int p_{t|1}(x|x_1)q(x_1)\dd x_1$ 由 \cref{e:p_t|1},与 $\psi_t$ 定义 \cref{e:psi_affine}。 。 。
+然后,边际速度 \eqref{e:u_t_affine} 生成 $p_t$ 内插 $p$ 和 $q$.
+    \end{theorem}
+\end{myframe}
+\begin{proof}
+    我们申请 \cref{cor:cond_flows}。 。 。
+首先,请注意: $\pi_{0|1}(\cdot|x_1)=p(\cdot)$ 这是 $C^1$ 到处都是正面的假设
+第二,我们... $\psi_t$中定义 \eqref{e:psi_affine},满足 \eqref{e:psi}。 。 。
+第三,我们还有检查 \eqref{e:psi_integrable}:
+    \begin{align*}
+        \E_{t,(X_0,X_1)} \norm{\dot{\psi}(X_0|X_1)} &= \E_{t,(X_0,X_1)} \norm{\dot{\alpha}_t X_1 + \dot{\sigma}_t X_0} \\
+        &\leq \E_t |\dot{\alpha}_t|\, \E_{X_1} \norm{X_1} + \E_t |\dot{\sigma}_t|\, \E_{X_0} \norm{X_0} \\
+        &= \E_{X_1} \norm{X_1} + \E_{X_0} \norm{X_0} \\
+        & < \infty,
+    \end{align*}
+    最后的不平等源于以下事实: $X_1\sim q$ 已限定支持和 $X_0\sim p$ 已经是第二时间了
+\end{proof}
+在这件案子中,CFM损失 \eqref{e:cfm_psi} 形式
+\begin{equation}
+    \gL_{\CFM}(\theta) = \E_{t, (X_0,X_1)\sim \pi_{0,1}} D( \dot{\alpha}_t X_1 + \dot{\sigma}_t X_0 , u_t^\theta(X_t)) \,.
+\end{equation}
+
+
+
+
+
+
+
+
+\begin{pbox}[label={ex:fm_affine}]{带宽概率路径实例 \fmlibrary{}}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+from flow_matching.path import AffineProbPath, CondOTPath
+from flow_matching.path.scheduler import (
+    CondOTScheduler, PolynomialConvexScheduler, LinearVPScheduler, CosineScheduler)
+
+# Conditional Optimal Transport schedule with $\alpha_t=t$, $\sigma_t=1-t$
+path = AffineProbPath(scheduler=CondOTScheduler())
+path = CondOTPath()  # Shorthand for the affine path with the CondOTScheduler above
+
+# Polynomial schedule with $\alpha_t=t^n$, $\sigma_t=1-t^n$
+path = AffineProbPath(scheduler=PolynomialConvexScheduler(n=1.0))
+
+# Linear variance preserving schedule with $\alpha_t=t$, $\sigma_t=\sqrt{1-t^2}$
+path = AffineProbPath(scheduler=LinearVPScheduler())
+
+# Cosine schedule with $\alpha_t=\sin(0.5t\pi)$, $\sigma_t=\cos(0.5t\pi)$
+path = AffineProbPath(scheduler=CosineScheduler())
+\end{minted}
+\end{pbox}
+
+
+\subsubsection{速度参数化}\label{s:velocity_param}
+
+在亲缘案中,边际速度场 $u_t$ 承认多种变形, 使用 ~ 引入的 流匹配损失 , 每个都能够学习 。\cref{s:flow_matching_loss}。 。 。
+要获得这些配方,请使用等效的配方 
+\begin{equation}\label{e:X_t_equiv}
+    X_t=\alpha_t X_1 + \sigma_t X_0 \quad \Leftrightarrow \quad X_1 = \frac{X_t - \sigma_t X_0}{\alpha_t} \quad \Leftrightarrow \quad X_0 = \frac{X_t - \alpha_t X_1}{\sigma_t},
+\end{equation}
+在边际速度公式中 \eqref{e:u_t_affine},获取 
+\begin{align}\label{e:u_t_affine_x_1t_x_0t}
+    u_t(x) &= \dot{\alpha}_t \textcolor{metablue}{\E\brac{X_1 \vert X_t=x}} + \dot{\sigma}_t \textcolor{red}{\E\brac{X_0 \vert X_t=x}}  \\ \label{e:x_1_param}
+    &= \frac{\dot{\sigma}_t}{\sigma_t}x + \brac{\dot{\alpha}_t - \alpha_t\frac{\dot{\sigma}_t}{\sigma_t}}\textcolor{metablue}{\E\brac{X_1 \vert X_t=x}}\\ \label{e:x_0_param}
+    &= \frac{\dot{\alpha}_t}{\alpha_t}x + \brac{\dot{\sigma}_t - \sigma_t\frac{\dot{\alpha}_t}{\alpha_t}}\textcolor{red}{\E\brac{X_0 \vert X_t=x}},
+\end{align}
+在那里,我们利用的事实 $\E\brac{Z|Z=z}=z$。 。 。
+然后,表示确定性功能:
+\begin{align}\label{e:x_1_t}
+x_{1|t}(x) &= \E\brac{ X_1 \vert X_t=x} \text{ as the } \textcolor{metablue}{x_1\text{-prediction (target)}}, \\ \label{e:x_0_t}
+x_{0|t}(x) &=  \E\brac{ X_0 \vert X_t=x}   \text{ as the } \textcolor{red}{x_0\text{-prediction (source)}}.
+\end{align}
+这又提供了两个参数化的机会 $u_t$: 通过 $x_1$- 预测 $x_{1|t}$ \eqref{e:x_1_param} 和通过 $x_0$- 预测 $x_{0|t}$ \eqref{e:x_0_param}.
+\Cref{tab:conversion} 提供参数化之间的转换公式。
+这些参数化也可以使用条件匹配损失来学习,类似于 \eqref{e:cfm_loss_main}。 。 。
+特别是,任何职能
+\begin{equation}
+    g_t(x) \defe \E\brac{f_t(X_0,X_1) \vert X_t=x},
+\end{equation}
+地点 $f_t(X_0,X_1)$ 是一个RV,定义为: $X_0$ 和 $X_1$,可以通过最小化匹配的表单丢失来学习 
+\begin{equation}
+    \gL_{\M}(\theta) = \E_{t,X_t\sim p_t} D\parr{g_t(X_t), g_t^\theta(X_t)}.
+\end{equation}
+此损失的梯度与条件匹配损失相同
+\begin{equation}
+    \gL_{\CM}(\theta) = \E_{t,(X_0,X_1)\sim \pi_{0,1}} D\parr{f_t(X_0,X_1), g_t^\theta(X_t)}.
+\end{equation}
+学习 $x_{1|t}$,使用的条件匹配损失 $f_t(x_0,x_1)=x_1$,类似为 $x_{0|t}$。 。 。
+这一程序的理由有:  \cref{thm:cm},这是由于 \cref{prop:bregman_gradient} 打开时 $X=X_t$, $Y=f_t(X_0,X_1)$,并结合 $t\sim U[0,1]$.
+\begin{myframe}
+\begin{theorem}\label{thm:cm}
+    任意函数匹配损失和有条件匹配损失的梯度 $f_t(X_0,X_1)$ 页:1 $X_0,X_1$:
+    \begin{equation}
+        \nabla_\theta \gL_{\M}(\theta) = \nabla_\theta \gL_{\CM}(\theta).
+    \end{equation}
+    特别是,条件匹配损失的最小化是条件期待
+    \begin{equation}        g_t^\theta(x)=\E\brac{f_t(X_0,X_1)\vert X_t=x}.
+    \end{equation} 
+\end{theorem}
+\end{myframe}
+\Cref{ex:fm_denoiser} 显示如何训练 $x_1$- 预测使用 \fmlibrary{}.
+\begin{pbox}[label={ex:fm_denoiser}]{训练a $X_1$- 使用有条件匹配(CM)目标的预测模型}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+import torch
+from flow_matching.path import AffineProbPath
+from flow_matching.solver import ODESolver
+from flow_matching.utils import ModelWrapper
+
+path: AffineProbPath = ...  
+denoiser_model: torch.nn.Module = ...  # Initialize the denoiser
+optimizer = torch.optim.Adam(velocity_model.parameters())
+
+for x_0, x_1 in dataloader:  # Samples from $\pi_{0,1}$ of shape [batch_size, *data_dim]
+    t = torch.rand(batch_size)  # Randomize time $t \sim U[0,1]$
+    sample = path.sample(t=t, x_0=x_0, x_1=x_1)  # Sample the conditional path
+    cm_loss = torch.pow(model(sample.x_t, t) - sample.x_1, 2).mean()  # CM loss 
+    optimizer.zero_grad() 
+    cm_loss.backward()
+    optimizer.step()
+
+# Convert from denoiser to velocity prediction
+class VelocityModel(ModelWrapper):
+    def __init__(self, denoiser: nn.Module, path: AffineProbPath):
+        super().__init__(model=denoiser)
+        self.path=path
+
+    def forward(self, x: torch.Tensor, t: torch.Tensor, **extras) -> torch.Tensor:
+        x_1_prediction = super().forward(x, t, **extras)
+        return self.path.target_to_velocity(x_1=x_1_prediction, x_t=x, t=t) 
+
+# Sample $X_1$
+velocity_model = VelocityModel(denoiser=denoiser_model, path=path)
+x_0 = torch.randn(batch_size, *data_dim)  # Specify the initial condition
+solver = ODESolver(velocity_model=velocity_model)
+num_steps = 100
+x_1 = solver.sample(x_init=x_0, method='midpoint', step_size=1.0 / num_steps)
+\end{minted}
+\end{pbox}
+
+
+\paragraph{速度参数化中的singularitys.} 似乎,系数 \eqref{e:x_1_param} 就会爆炸 $t \to 1$,类似为 \eqref{e:x_0_param} 作为 $t \to 0$。 。 。
+若为 $\E\brac{X_1|X_0=x}$ 和 $\E\brac{X_0|X_1=x}$ 已存在,例如: $p(x)>0$ 和 $q(x)>0$,这些不是必要的奇异性 \emph{理论上},意指在 $x_{1|t}$ 和 $x_{0|t}$ 将随着参数化系数的奇数而取消。
+然而,这些独特性仍然有问题 \emph{实际中} 当可以学习的时候, $x^\theta_{1|t}$ 和 $x^\theta_{0|t}$ 并且不会完全倒退 目标。 $x_{1|t}$ 和 $x_{0|t}$。 。 。
+为了解如何解决这些潜在的问题,请回顾 \eqref{e:u_t_affine_x_1t_x_0t} 并考虑 $u_0(x)=\dot{\alpha}_0\E\brac{X_1|X_0=x} + \dot{\sigma}_0 x$ 作为 $t\too 0$,以及 $u_1(x)=\dot{\alpha}_1 x + \dot{\sigma}_1 \E\brac{X_0|X_1=x}$ 作为 $t\too 1$。 。 。
+在许多情况下,这些可以计算。
+回到我们的榜样 $\pi_{0,1}(x_0,x_1)=\gN(x_0|0,I)q(x_1)$ 假设 $\E_{X_1}X_1=0$,由此可见 $u_0(x) = \dot{\sigma}_0 x $ 和 $u_1(x)=\dot{\alpha}_1 x$。 。 。
+这些表达式可用于在转换自 $x_{1|t}$ 和 $x_{0|t}$ 改为: $u_t(x)$ 作为 $t \to 1$ 或 $t \to 0$分别为:
+
+
+
+\subsubsection{训练后速度调度器变化}
+
+附带条件的流量允许从边际速度场进行封闭式转换 $u_t(x)$,基于调度器 $(\alpha_t,\sigma_t)$ 和任意数据组合 $\pi_{0,1}$,到边际速度场 $\bar{u}_r(x)$,基于不同的调度器 $(\bar{\alpha}_r,\bar{\sigma}_r)$ 和相同的数据组合 $\pi_{0,1}$。 。 。
+这种转变有助于使训练有素的速度场适应不同的调度器,有可能提高样本效率和质量生成~\citep{karras2022elucidating,shaul2023bespoke,pokle2023training}。 。 。
+要继续,请界定 \emph{缩放时间(ST)转换} $(s_r,t_r)$ 两种条件流量之间:
+\begin{equation}\label{ea:st_between_flows}
+  \bar{\psi}_r(x_0|x_1) = s_r\psi_{t_r}(x_0|x_1),
+\end{equation}
+地点 $\psi_t(x_0|x_1)=\alpha_t x_1 + \sigma_t x_0$, $\bar{\psi}_r(x_0|x_1) = \bar{\alpha}_r x_1 + \bar{\sigma}_r x_0$,以及 $s,t:[0,1]\too \Real_{\geq 0}$ 是时间尺度的补偿。
+解决 \eqref{ea:st_between_flows} 产量 
+\begin{equation}\label{e:conversion}
+    \begin{aligned}
+    t_r &= \rho^{-1}(\bar{\rho}(r)) \\ s_r &= {\bar{\sigma}_r}/{\sigma_{t_r}},
+    \end{aligned}
+\end{equation}
+我们用 
+\begin{equation}\label{e:snr}
+\begin{aligned}
+    \rho(t)& =\frac{\alpha_t}{\sigma_t} \\
+    \bar{\rho}(t)& =\frac{\bar{\alpha}_t}{\bar{\sigma}_t},    
+\end{aligned}
+\end{equation}
+假设是不可逆函数。
+边际速度 $\bar{u}_r(x)$ 新调度器 $(\bar{\alpha}_r,\bar{\sigma}_r)$ 沿着表达式
+\begin{align*}\nonumber
+    \bar{u}_r(x) &= \E\brac{\dot{\bar{X}}_r \big| \bar{X}_r=x} \\ \nonumber
+    &\overset{(\ref{ea:st_between_flows})}{=} \E\brac{ \dot{s}_rX_{t_r} + s_r\dot{X}_{t_r}\dot{t}_r \big\vert s_rX_{t_r} = x } \\ \nonumber & = \dot{s}_r\E\brac{X_{t_r} \Big \vert X_{t_r}=\frac{x}{s_r}} + s_r\dot{t}_r \E\brac{\dot{X}_{t_r}  \Big \vert X_{t_r}=\frac{x}{s_r}} 
+    \\  &= \frac{\dot{s}_r}{s_r}x + s_r \dot{t}_r u_{t_r}\parr{\frac{x}{s_r}},  
+\end{align*}
+和以前一样 $\bar{X}_r=\bar{\psi}_r(X_0|X_1)$ 和 $X_t=\psi_t(X_0|X_1)$。上一个术语可用于改变定时的后训练。 \Cref{ex:fm_scheduler} 显示如何将已训练的速度场的调度器更改为条件的优化运输时间表 \fmlibrary{}. 
+
+
+\paragraph{等量计者.} 上述公式的另一个重要后果是所有调度员 \emph{理论上} 导致 \emph{同样的取样} 时间 $t=1$ \citep{shaul2023kinetic}也就是说,  
+\begin{equation}\label{e:schedulers_equivalence}
+ \bar{\psi}_1(x_0)=\psi_1(x_0), \text{ for all } x_0\in \Real^d.    
+\end{equation}
+看,表示 $\bar{\psi}_r(x)$ 由 $\bar{u}_t(x)$,并区分 $\tilde{\psi}_r(x) \defe s_r\psi_{t_r}(x)$ w.r.t.~$r$ 并指出它也满足了 
+\begin{equation}
+    \frac{\dd }{\dd t} \tilde{\psi}_r(x) = \bar{u}_r(\tilde{\psi}_r(x)). 
+\end{equation}
+因此,从ODE解决方案的独特性来看, $\bar{\psi}_r(x)=\tilde{\psi}_r(x)=s_r\psi_{t_r}(x)$现在,为了避免处理无限信号对噪音比率 假设排程器满足 $\sigma_1=\eps=\bar{\sigma}_1$ 任意行为 $\eps>0$ (此外, \eqref{e:scheduler}),然后为 $r=1$ 我们有 $t_1=1$ 和 $s_1=1$ 因此, \cref{e:schedulers_equivalence} 别动 
+\begin{pbox}[label={ex:fm_scheduler}]{训练后调度员的变动}
+\begin{minted}[linenos, breaklines, fontsize=\footnotesize, xleftmargin=2em]{python}
+import torch
+from flow_matching.path import AffineProbPath
+from flow_matching.path.scheduler import ScheduleTransformedModel, CondOTScheduler, VPScheduler
+from flow_matching.solver import ODESolver
+from flow_matching.utils import ModelWrapper
+
+training_scheduler = VPScheduler()  # Variance preserving schedule
+path = AffineProbPath(scheduler=training_scheduler)
+velocity_model: ModelWrapper = ...  # Train a velocity model with the variance preserving schedule
+
+# Change the scheduler from variance preserving to conditional OT schedule
+sampling_scheduler = CondOTScheduler()
+transformed_model = ScheduleTransformedModel(
+    velocity_model=velocity_model,
+    original_scheduler=training_scheduler,
+    new_scheduler=sampling_scheduler
+)
+
+# Sample the transformed model with the conditional OT schedule
+solver = ODESolver(velocity_model=transformed_model)
+x_0 = torch.randn(batch_size, *data_dim)  # Specify the initial condition
+solver = ODESolver(velocity_model=velocity_model)
+num_steps = 100
+x_1 = solver.sample(x_init=x_0, method='midpoint', step_size=1.0 / num_steps)
+\end{minted}
+\end{pbox}
+
+\subsubsection{高斯路径} 
+\label{subsubsec:gaussian_paths}
+在写作时,最受欢迎的类affine概率路径被独立耦合的即时 $\pi_{0,1}(x_0,x_1)=p(x_0)q(x_1)$ 和一个高斯源分布 $p(x) = \gN(x|0, \sigma^2 I)$。 。 。
+由于高斯人对近缘变换的不常态,由此产生的条件概率路径会形成 
+\begin{equation}\label{e:p_t_kernel_gaussian}
+    p_{t|1}(x|x_1) = \gN(x \vert \alpha_t x_1, \sigma_t^2 I).
+\end{equation}
+这个案例包含由标准扩散模型生成的概率路径(虽然在扩散中,生成具有斯多克性并遵循SDE,但也有相同的边际概率).
+两个例子是: \highlight{差异保全(VP)} 和 \highlight{差异爆炸(VE)} 路径 \citep{song2021sde},通过选择下列调度器来定义: 
+\begin{align*}
+  \alpha_t &\equiv 1, \sigma_0\gg 1, \sigma_1=0; & \text{(VP)}\\ %
+  \alpha_t &= e^{-\frac{1}{2}\beta_t}, \sigma_t = \sqrt{1-e^{-\beta_t}}, \beta_0\gg 1, \beta_1=0. & \text{(VE)} %
+\end{align*}
+在以前的方程式中,“$\gg 1$''需要足够大的平面 $p_0(x)=\int p_{0|1}(x|x_1)q(x_1)\dd x_1$ 接近已知的高斯分布 $t=0$- 也就是高斯人 - 对 $\gN(\cdot|0,\sigma_0^2 I)$ 为VE,和 $\gN(\cdot|0,I)$ 副总裁。
+指出在这两种情况下, $p_t(x)$ 不完全复制 $p$ 时间 $t=0$,相对于 FM 路径在 \eqref{e:scheduler}。 。 。
+
+
+在高斯案中承认一个简单形式的有用数量是: \highlight{分数},定义为日志概率的梯度。
+具体来说,条件路径的得分在 \eqref{e:p_t_kernel_gaussian} 沿着表达式 
+\begin{equation}\label{e:score_cond}
+    \nabla \log p_{t|1}(x|x_1) = -\frac{1}{\sigma_t^2}\parr{x -  \alpha_t x_1}.
+\end{equation}
+相应的分数 \emph{边际} 概率路径 \eqref{e:p_t} 这是 
+\begin{align}
+    \nabla \log p_t(x) &= \int  \frac{\nabla p_{t|1}(x|x_1) q(x_1)}{p_t(x)} \dd x_1\\ &= 
+    \int  \nabla \log  p_{t|1}(x|x_1) \frac{p_{t|1}(x|x_1) q(x_1)}{p_t(x)} \dd x_1  \\
+    &= \E\brac{\nabla \log p_{t|1}(X_t|X_1) \, \vert \, X_t=x}\\
+    &\overset{\eqref{e:score_cond}}{=}  \E\brac{-\frac{1}{\sigma_t^2}\parr{X_t-\alpha_t X_1} \, \vert \, X_t=x} \\
+    &\overset{\eqref{e:X_t_equiv}}{=} \E\brac{-\frac{1}{\sigma_t} X_0 \, \Big\vert \, X_t=x} \\   
+    \label{e:score_x_0_identity}
+    &\overset{\eqref{e:x_0_t}}{=} -\frac{1}{\sigma_t}x_{0|t}(x),
+\end{align}
+我们借的标记 $x_{0|t}$ 从 \eqref{e:x_0_t}。 。 。
+关于传播的文献提到: $x_0$- 预测($x_{0|t}$作为 \emph{声音}- 预测,或 $\eps$- 预测
+以上公式显示,得分与 $x_0$- 预测,并提供一个转换规则 - 对于高斯路径大小写 - 从分数到其他参数,如~\cref{tab:conversion}.
+
+\paragraph{边缘速度的线性优化。} 
+以上发展出的转换公式的结果(\cref{tab:conversion})是高斯路径的边际速度可以写成形式. 
+\begin{align} \label{e:u_t_score}
+    u_t(x) &= \frac{\dot{\alpha}_t}{\alpha_t}x - \frac{\dot{\sigma}_t\sigma_t\alpha_t - \dot{\alpha}_t\sigma_t^2}{\alpha_t}\nabla\log p_t(x) \\ \label{e:u_t_grad}
+    &= \nabla \brac{
+    \frac{\dot{\alpha}_t}{2\alpha_t}\norm{x}^2 - \frac{\dot{\sigma}_t\sigma_t\alpha_t - \dot{\alpha}_t\sigma_t^2}{\alpha_t}\log p_t(x)} 
+\end{align}
+显示 $u_t(x)$ 是一个梯度,因此是固定边缘高斯概率路径的 Kinetic 优化 $p_t(x)$ 定义 $p_{t|1}(x|x_1)=\gN(x|\alpha_t x_1, \sigma_t^2I)$ (见 \eg, \cite{villani2021topics} 第8.1.2节,或 \cite{neklyudov2023action} 定义2.1. 
+
+
+
+
+\begin{table}
+    \centering
+    \renewcommand{\arraystretch}{1.5}
+    \begin{tabular}{
+    \toprule \\[4x] %
+       \backslashbox{$B$}{$A$} 速度( F) $x_1$- 预测( P) $x_0$-预测分数( R) \\ \midrule
+       速度( R) \cellcolor{black!10}{$0,1$} & \cellcolor{metablue!15}{$\frac{\dot{\sigma}_t}{\sigma_t},\frac{\dot{\alpha}_t\sigma_t-\dot{\sigma}_t\alpha_t}{\sigma_t}$} & \cellcolor{metablue!15}{
+       $\frac{\dot{\alpha}_t}{\alpha_t},\frac{\dot{\sigma}_t\alpha_t-\dot{\alpha}_t\sigma_t}{\alpha_t}$}  & 
+       \cellcolor{red!15}{$\frac{\dot{\alpha}_t}{\alpha_t},-\frac{\dot{\sigma}_t\sigma_t\alpha_t-\dot{\alpha}_t\sigma^2_t}{\alpha_t}$} \\
+       $x_1$-预测( I) \cellcolor{black!10}{$0,1$} & \cellcolor{metablue!15}{$\frac{1}{\alpha_t},-\frac{\sigma_t}{\alpha_t}$} & \cellcolor{red!15}{$\frac{1}{\alpha_t},\frac{\sigma^2_t}{\alpha_t}$} \\
+       $x_0$- 预测( A) \cellcolor{black!10}{$0,1$} & \cellcolor{red!15}{$0, -\sigma_t$} \\ 分数( A) \cellcolor{black!10}{$0,1$} \\ 
+       \bottomrule
+    \end{tabular}
+    \caption{不同模型参数化之间的转换 : $(a_t,b_t)$ 对应于  $f^B_t(x) = a_t x + b_t f^A_t(x)$。颜色表示转换与 \colorbox{black!10}{all paths}, \colorbox{metablue!15}{Affine paths} 和 \colorbox{red!15}{Gaussian paths}。下对角通过逆向转换从上对角计算: $f_t^A(x) = \frac{1}{b_t}\parr{-a_t x + f_t^B(x)}$ 可以用对表示 $-\frac{a_t}{b_t}, \frac{1}{b_t}$请注意,如该科末尾所述,其中一些转换具有独特性。 \ref{s:velocity_param}.}
+    \label{tab:conversion}
+\end{table}
+
+
+
+
+
+
+
+\subsection{数据组合}
+
+在开发流匹配训练算法时,我们假设我们可以绘制样本 $(X_0,X_1)\sim \pi_{0,1}(X_0,X_1)$ 从一些耦合 $\pi_{0,1}$ $(x_0,x_1)$ 来源 $p$ 目标 $q$ 分布。 例如,独立样本 $\pi_{0,1}(x_0,x_1)=p(x_0)q(x_1)$,最简单的组合 保存边际分布 $p$ 和 $q$,或配对样品 $(X_0,X_1)\sim \pi_{0,1}$ 作为数据集的一部分提供。
+本节探讨混凝土耦合的两个实例,可用于训练流匹配模型.
+
+\subsubsection{已保存数据}
+
+成对数据的学习任务自然产生依赖性耦合.
+例如,考虑图像油漆的任务,其中 $q$ 是自然图像的传播,以及 $p$ 以遮掩的平方区域分布这些图像。
+我们的目标不是将噪音转化为数据,而是从蒙蔽的图像中学习绘图 $x_0$ 给填满的对应人员 $x_1$。 。 。
+由于这是一个定义不清的问题 -- 许多充满的图像 $x_1$ 与每个蒙蔽的图像兼容 $x_0$--- 解决此任务可以被设定为从未知的、依赖数据的组合中学习样本 $\pi_{1|0}(x_1|x_0)$。 。 。
+
+基于这些见解, \citet{liu2023i2sb,albergo2024datadependent} 建议学习a \emph{桥} 或带有数据依赖耦合的流模型,一种简单的修改,使新的应用制度成为可能。
+利益对象 $\pi_{1|0}(x_1|x_0)$ 通常情况下,人们可以从反向依赖中取样, $\pi_{0|1}(x_0|x_1)$。 。 。
+回到图像在绘画中的例子,很容易掩盖一个填充的图像 $X_1 \sim q$ (目标样本)生成源样本 $X_0 \sim p$。 。 。
+为此,请具体说明
+\begin{equation}
+    \pi_{0,1}(x_0,x_1)=\pi_{0|1}(x_0|x_1)q(x_1).\label{e:data_dependent_couplings}
+\end{equation}
+因此,我们可以得到一对 $(X_0, X_1)$ 由(一)绘制 $X_1 \sim q$,和(二) 应用预先定义的随机转换以获得 $X_0$ 从 $X_1$。 。 。
+满足 \cref{cor:cond_flows} 为了鼓励多样性,我们在取样时增加噪音。 $\pi_{0|1}(x_0|x_1)$.
+\citep{liu2023i2sb,albergo2024datadependent} 证明了这种方法在各种应用上的能力,例如图像超分辨率、内漆、以及基于指导传播的去污、效绩超标的方法~\citep{saharia2022palette}.
+
+
+\subsubsection{多样组合}
+
+如前所述 \cref{s:kinetic_optimal},直径概率路径生成 ODE 模拟,错误较小。
+因此,这是自然的问:我们怎样才能改变训练算法,所以所学的速度场会诱导直线(er)轨迹?
+
+如上文暗示的,直径与优化运输(OT)问题有关.
+具体来说,考虑对流成本功能 $c:\Real^d\rightarrow \Real_{\geq0}$ 和有条件的OT流量 $\psi_t(x_0|x_1)=t x_1 + (1-t)x_0$。 。 。
+然后,连接的运输成本 承认了边际运输成本的上限 \citep{liu2022flow,pooladian2023multisample},即:
+\begin{equation}
+    \E\brac{c(\psi_1(X_0)-X_0)} \leq \E \brac{c(X_1-X_0)},
+\end{equation}
+情况 $c(x)=\norm{x}^2$ 可以从下列框中理解: \eqref{e:KE_leq_coupling} 将 OT 溶液插入满足的 l. h. ~ $u_t(X_t)=u_t(\psi_t(x)) = \phi(x)-x$时, $\phi$ 是OT地图。
+因此,人们可以通过降低联结成本来绘制低成本的边际运输地图。
+为此, \citet{pooladian2023multisample} 提议 \highlight{多样本组合},一个隐含构造非三角连接的过程 $\pi_{0,1}(x_0, x_1)$ 引入源与目标分布之间的依赖性: 
+\begin{enumerate}
+    \item 样本  $X_0^{(i)}\sim p$ 和 $X_1^{(i)}\sim q$, $i\in [k]$ 独立。
+    \item 构造 $\pi^k\in B_k$ 由 $\pi^k\defe\argmin_{\pi\in B_k} \E_{\pi}\brac{c(X_0^{(i)}-X_1^{(j)})}$.
+    \item 样本一对 $(X_0^{(i)},X_0^{(j)})$ 随机统一 $(X_0^{(i)},X_1^{(j)})$ (单位:千美元) $\pi^k(i,j)=1$.
+\end{enumerate}
+地点 $B_k$ 是多边托盘 $k\times k$ 双层结构的矩阵。
+
+以上过程隐含地定义了联合分配 $\pi_{0,1}^k(x_0,x_1)$ 通过取样。
+这种隐含的关节保留了边际关系,并服从一个优化的制约(步骤2). \citep{pooladian2023multisample}。 。 。
+对于 $k=1$,该方法会减少为独立的耦合.
+对于 $k>1$, \citet{pooladian2023multisample} 表明运输成本与独立联结相比有所减少,即 $\E_{(x_0,x_1)\sim\pi_{0,1}^k(x_0,x_1) } \brac{c(x_1-x_0)} \leq \E_{X_0\sim p, X_1\sim q} \brac{c(X_1-X_0)}$。 。 。
+此外,在四面体成本函数方面,多样联动接近最佳运输成本,并诱导直径为: $k\to\infty$ \citep{pooladian2023multisample,tong2023improving}.
+
+
+\subsection{有条件的生成和指导}\label{sec:guided_generation}
+
+我们现在考虑在一个指导信号下训练生成建模,以进一步控制生产的样品。
+这种技术在很多实际应用中被证明是有价值的,例如图像到图像的翻译 \citep{saharia2022palette} 和文本到图像生成 \citep{nichol2022glide, esser2024scaling}。 。 。
+在本小节中,我们假设 \emph{标签} 目标样本 $(x_1, y)$时, $y\in\gY\subseteq\Real^k$ 是一个标签或引导变量。
+
+\subsubsection{有条件的模型} \label{sec:conditional_model}
+
+在指导下培养生成建模的一个自然方式是学习从有条件的分布中取样 $q(x_1|y)$如传播和FM模型所显示的~\citep{zheng2023guided}。 。 。
+按照FM蓝图在~\cref{fig:blueprint},考虑有条件的目标分布样本 $q(x_1|y)$ 并且规定一个简单的-典型的-但不一定是高斯的-源分布 $p$。 。 。
+接下来,设计a \highlight{引导概率路径} 作为条件概率路径的集合: 
+\begin{equation}\label{e:pt_guidance}
+    p_{t|Y}(x|y)=\int p_{t|1}(x|x_1)q(x_1|y)\dd x_1. %
+\end{equation}
+我们假设 $p_{t,1|Y}(x,x_1|y)=p_{t|1}(x|x_1)q(x_1|y)$,表示条件路径不依赖于 $Y$。产生的导引概率路径以导引变量为条件 $Y\sim p_Y$,并满足边缘终点 
+\begin{equation}
+    p_{0|Y}(\cdot|y)=p(\cdot), \quad p_{1|Y}(\cdot|y)= q(\cdot|y).
+\end{equation}
+那个 \highlight{引导速度场} 形式
+\begin{equation}\label{e:u_t_guidance}
+    u_t(x|y) = \int u_t(x|x_1)p_{1|t,Y}(x_1|x,y) \dd x_1, %
+\end{equation}
+贝叶斯统治时期, 
+\begin{equation} 
+p_{1|t,Y}(x_1|x,y) = \frac{p_{t|1}(x|x_1)q(x_1|y)}{p_{t|Y}(x|y)}.
+\end{equation}
+来证明这一点 $u_t(x|y)$ 生成 $p_{t|Y}(x|y)$插头 \eqref{e:pt_guidance} 和 \eqref{e:u_t_guidance} 输入 \eqref{ea:marginal_trick_proof},并意识到FM/CFM损失在被引导的案件中保持不变,并允许在证明 \cref{thm:cfm}。 。 。
+在实践中,我们训练一个神经网络 $u_t^\theta: \Real^d\times\Real^k\rightarrow\Real^d$ 以模型化所有值的导边速度场 $y$。 。 。
+然后,CFM损失的引导版本 \eqref{e:cfm_psi} 沿着表达式 
+\begin{equation}\label{e:cfm_psi_guidance}
+    \gL_{\CFM}(\theta) = \E_{t, (X_0,X_1,Y)\sim \pi_{0,1,Y}} D\parr{\dot{\psi}_t(X_0|X_1), u_t^\theta(X_t|Y)}.
+\end{equation}
+
+在实践中,扩散模型的文献显示,在大量目标样本的应用中,指导最为有效。 $X_1$ 共享相同的引导信号 $Y$,例如班级指导 \citep{nichol2021improved}。 。 。
+然而,在指导可变的环境下,指导更具挑战性 $Y$ 是非重复和复杂的,例如图像标题。
+
+
+\subsubsection{分类指导和无分类指导}
+
+对经过高斯路径训练的流量,分类指导 \citep{song2021sde,dhariwal2021beat} 和无分类引导 \citep{ho2021classifierfree} 可以使用速度场和分数函数之间的转换来应用,用于条件分布方式如下: \cref{tab:conversion} \citep{zheng2023guided}:
+\begin{equation}\label{e:score_to_velocity}
+    u_t(x|y) = a_t x + b_t \nabla \log p_{t|Y}(x|y).
+\end{equation}
+使用贝叶斯对导引概率路径收益率的规则 
+\begin{equation}
+    p_{t|Y}(x|y) = \frac{p_{Y|t}(y|x)p_t(x)}{p_Y(y)}.
+\end{equation}
+对数和梯度 $x$, $\nabla=\nabla_x$,我们实现了概率路径的分数之间的根本关系 $p_t(x)$ 及其有指导的对应方 $p_{t|Y}(x|y)$:
+\begin{equation}\label{e:score_classifier_guidance}
+     \overbrace{\nabla\log p_{t|Y}(x|y)}^{\text{{conditional score}}} = \nabla \overbrace{\log p_{Y|t}(y|x)}^{\text{{classifier}}} +  \overbrace{\nabla\log p_t(x)}^{\text{{unconditional score}}}\hspace{-10pt}.
+\end{equation}
+也就是说,通过一个分类模型的分数,两者是相互关联的 $p_{Y|t}(y|x)$ 尝试预测引导变量 $y$ 给出样本 $x$。 。 。
+
+基于这种关系, \citet{song2021sde} 提议 \highlight{分类指导},即从有条件的模型中取样 $q(x_1|y)$ 通过指导无条件模型(参数化为: $\nabla\log p_t(x)$)带有一个时间依赖的分类器(预测指导变量) $y$ 给定 $x\sim p_t(x)$) (中文(简体) ).
+相应 \mbox{velocity field then translates to:}
+\begin{equation}\label{e:ut_classifier_guidance}
+    \tilde{u}_t^{\theta,\phi}(x|y) = a_t x + b_t \parr{\nabla \log p_{Y|t}^\phi(y|x) + \nabla \log p_t^\theta (x)} = u_t^\theta(x) + b_t \nabla \log p_{Y|t}^\phi(y|x),
+\end{equation}
+地点 $u_t^\theta(x)$ 是训练在无条件目标上的速度场 $q(x)$,以及 $\log p_{Y|t}^\phi(y|x)$ 是一个有参数的基于时间的分类器 $\phi\in\Real^{m}$.
+\cite{dhariwal2021beat} 显示此方法的效绩超过条件模型从 \cref{sec:conditional_model} 用于分类和文本调节 \citep{nichol2022glide}。 。 。
+实际上,由于分类器和无条件的分数是分开学习的,因此往往有必要将分类指导校准为: 
+\begin{equation}\label{e:ut_classifier_guidance_calibrated}
+    \tilde{u}_t^{\theta,\phi}(x|y) = u_t^\theta(x) + b_t w\nabla \log p_{Y|t}^\phi(y|x),
+\end{equation}
+地点 $w\in \Real$ 是分类器缩放, 通常选择为 $w>1$ \citep{dhariwal2021beat}。 。 。
+
+在后来的作品中, \citep{ho2021classifierfree} 提出纯生成方法 \highlight{无分类指导}。 。 。
+只需重新排列 \eqref{e:score_classifier_guidance},我们获得 
+\begin{equation}\label{e:score_classifier_free_guidance}
+     \nabla \overbrace{\log p_{Y|t}(y|x)}^{\text{{classifier}}} = \overbrace{\nabla\log p_{t|Y}(x|y)}^{\text{{conditional score}}} \ \  - \overbrace{\nabla\log p_t(x)}^{\text{{unconditional score}}}\hspace{-10pt},
+\end{equation}
+揭示出分类器的分数可以被香草的分数与导概率路径之间的差数所暗含的近似.
+然后,作者提议同时使用同一模式学习有条件和无条件的分数.
+在速度方面, \cite{zheng2023guided} 显示一个也可以插入 \ref{e:score_classifier_free_guidance} 输入 \ref{e:ut_classifier_guidance_calibrated} ,并使用从分数转换为速度 \cref{tab:conversion} 获取 :
+\begin{equation}\label{e:ut_cfg}
+    \tilde{u}_t^{\theta}(x|y) = (1-w)u_t^\theta(x|\emptyset) + wu_t^\theta(x|y),
+\end{equation}
+地点 $w$ 又是向导的校准尺度。 现在,只有一个模型被训练, $u_t^\theta(x|y)$时, $y\in\set{\gY,\emptyset }$, $\emptyset$ 表示无效条件的占位值,以及 $u_t^\theta(x|\emptyset)$ 是生成无条件概率路径的速度场 $p_t(x)$。 。 。
+由此造成的损失如下:
+\begin{equation}\label{e:cfm_psi_cfg}
+    \gL_{\CFM}(\theta) = \E_{t,\xi, (X_0,X_1,Y)\sim \pi_{0,1,Y}} \brac{D\parr{\dot{\psi}_t(X_0|X_1), u_t^\theta(X_t|(1-\xi)\cdot Y + \xi \cdot \emptyset)}},
+\end{equation}
+地点 $\xi\sim\text{Bernoulli}(p_{\mathrm{uncond}})$,以及 $p_{\mathrm{uncond}}$ 是绘制无效条件的概率 $\emptyset$ 训练期间。
+CFG样本的确切分布不明,有些作品为CFG样本提出了不同的直观或理论上的理由~\citep{dieleman2022guidance,guo2024gradient,chidambaram2024does,bradley2024classifier}尽管如此,在编写本报告时,CFG是最受欢迎的训练有条件模式的方法.
+\citet{esser2024scaling,polyak2024moviegencastmedia} 显示用于训练大型制导FM模型的无分类指导的应用。
+
+
+
+\pagebreak
+\section{非欧洲流匹配}\label{s:fm_non_euclidean}
+
+本节从欧氏空格延伸流匹配 $\Real^d$ 改为一般 \emph{黎曼语方块} $\gM$。 。 。
+非正式地说,黎曼式的多面体是像欧氏空间一样在局部行驶的空间,并配备了对距离和角度的普遍概念.
+黎曼的多种数据对模拟各类数据很有用。
+例如,地球上自然现象的概率可以模拟在球体上. \cite{mathieu2020riemannian}蛋白质骨干常是矩阵的参数化缩写组 \cite{jumper2021highly}。 。 。
+向黎曼的多面体扩展的原因是 \citet{mathieu2020riemannian,lou2020riemannian}。 。 。
+然而,他们最初的训练算法需要昂贵的ODE模拟.
+跟踪 \citet{chen2024flow},本节中的流匹配解决方案提供了一个可扩展的,无模拟的训练算法,用于在黎曼语的多面体上学习生成建模.
+
+\subsection{黎曼语方块}
+
+我们认为完全连接 光滑的黎曼的多面体 $\gM$ 带有度量衡 $g$。 。 。
+点的正切空间 $x\in\gM$,包含所有正切矢量的矢量空间 $\gM$ 时间 $x$,表示为 $T_x\gM$。 。 。
+黎曼的衡量标准 $g$ 定义内在产品 $T_x \gM$ 以 $\ip{u,v}_g$,用于 $u,v\in T_x\gM$。 。 。
+让 $T\gM=\cup_{x\in \gM} \set{x}\times T_x\gM$ 成为紧凑的捆绑 收集所有紧凑的多面飞机。
+在下文中,在正切空间上定义的向量场是利用速度场在多块上建立流量的重要对象.
+我们表示 $\gU=\set{u_t}$ 时间依赖的平滑向量场的空间 $u_t :[0,1]\times \gM\too T\gM$时, $u_t(x)\in T_x\gM$ 向所有人开放 $x\in\gM$。 。 。
+还有, $\divv_g(u_t)$ 是黎曼语在空间方面的差异($x$(a) 论点。
+最后,我们表示 $\dd \vol_x$ 音量元素结束 $\gM$,并整合一个函数 $f:\gM\too\Real$ 结束 $\gM$ 表示为 $\int f(x) \dd \vol_x$.%
+
+\subsection{多种物质的概率、流量和速度}\label{s:flows_on_manifolds}
+
+概率密度在多重函数上 $\gM$ 是连续的非负函数 $p:\gM\rightarrow\Real_{\geq 0}$ 集成到 $1$,即: $\int_\gM p(x) \dd \vol_x=1$。 。 。
+我们及时定义一个概率路径 $p_t$ 作为概率空间中一个时间依赖的曲线 $\gP$,即: $p_t:[0,1]\too\gP$。 。 。
+时间流转, $\psi:[0,1]\times \gM\too\gM$与欧氏空间类似,定义了全球二面体 $\gM$ 百分比 $t$。 。 。
+
+值得注意的是,通过速度场构建流基模型自然适用于一般的黎曼多体.
+正式重写提案1 \cite{mathieu2020riemannian}:
+\begin{myframe}
+    \begin{theorem}[流的当地存在和独特性]\label{thm:riemannian_ode_existence_and_uniqueness}
+    让 $\gM$ 一个平滑的全方位和速度场 $u_t \in \gU$如果 $u$ 这是 $C^\infty([0,1]\times\gM,T\gM)$ (特别是当地Lipschitz),然后是ODE in \eqref{e:flow} 有个独特的解决方案就是  $C^\infty(\Omega,\gM)$ 二面体形态主义 $\psi_t(x)$ 在打开的集合中定义 $\Omega \supset \set{0}\times \gM$.
+    \end{theorem}
+\end{myframe}
+
+
+
+类似 \cref{thm:ode_existence_and_uniqueness},流式ODE通常只在多面面上定义局部的二面体,意思是 $\psi_t(x)$ 可以在时间的最大间隔内定义 $[0,t_x])$ 不同数值 $x\in\gM$与欧氏案类似,我们将用半开放时间间隔来工作 $t\in[0,1)$ 允许 $q$ 获得紧凑的支持(其中 $u_t$ 并非无处不在定义)。 为了确保在理想的时间间隔内存在, $[0,1)$,我们添加了不可合并性限制(见 \cref{thm:continuity}),并再次依赖"大规模保护定理".
+对于一个黎曼 倍数与度量 $g$,则 \highlight{黎曼语连续方程} 读取
+\begin{equation}\label{e:riemannian_continuity}
+    \frac{\dd}{\dd t} p_t(x)+ \divv_g(p_t u_t)(x) = 0,%
+\end{equation}
+和相应的Manifold 大规模保护定理 \citep{villani2009optimal} 兹说明如下。
+\begin{myframe}
+\begin{theorem}[Manifold 大规模保护]\label{thm:riemannian_continuity}
+    让 $p_t$ 是一个概率路径 $u_t\in\gU$ 利普希茨当地可分解的矢量场,位于黎曼上方 $\gM$ 带有度数 $g$。以下是等同的
+    \begin{enumerate}
+        \item 连续方程 \eqref{e:riemannian_continuity} 持有 $t\in [0,1)$.
+        \item $u_t$ 生成 $p_t$ 意为 \ref{def:generates}.
+    \end{enumerate}
+      
+\end{theorem}
+\end{myframe}
+在前一个结果中, $u$ 我们的意思是 
+\begin{equation}\label{e:manifold_integrable}
+ \int_0^1\int_\gM \norm{u_t(x)}p_t(x)\dd \vol_x \dd t < \infty. %
+\end{equation}
+说明 \cref{thm:riemannian_continuity} 生成一个全球双向 $\gM$,产生 \highlight{黎曼 变量瞬时变化} 公式 :
+\begin{equation}
+    \label{e:r_instant_div} \frac{\dd}{\dd t} \log p_t(\psi_t (x)) = -\divv_g(u_t)(\psi_t(x)).%
+\end{equation}
+最后,我们说 $u_t$ 生成 $p_t$ 从 $p$ 若为 
+\begin{equation}
+    X_t=\psi_t(X_0)\sim p_t \text{ for } X_0\sim p.
+\end{equation}
+
+将流量定位为数位数上有效的生成建模,因此,FM原则也有理由被转移到这个领域。
+在黎曼语的FM版本中,我们的目标是找到一个速度场 $u_t^\theta\in\gU$ 生成目标概率路径 $p_t:[0,1]\too\gP$ 边际制约因素 $p_0=p$ 和 $p_1=q$时, $p,q$ 表示多种来源和目标分布 $\gM$。 。 。
+由于速度场位于数位的正切空间上, \highlight{黎曼 流匹配损失} 利用Bregman对多面的单个直径平面的差别来比较速度, 
+\begin{equation}\label{e:rfm_loss}
+    \gL_{\RFM}(\theta) = \E_{t,X_t\sim p_t}D_{X_t}\parr{u_t(X_t),u_t^\theta(X_t)}. %
+\end{equation}
+在上述等式中,这一期望现在是超越多重因素,即 $E[f(X)]=\int_\gM f(x)p_X(x)\dd \vol_x$,用于平滑函数 $f:\gM\too\gM$ 和随机变量 $X\sim p_X$。 。 。
+布雷格曼的分歧, $D_x$, $x\in\gM$,可能用黎曼的内产物和分配给每个正切空间的严格对流函数来定义 $\Phi_x:T_x\gM\too T_x\gM$也就是说, $D_{x}(u,v) \defe \Phi_x(u) - \brac{ \Phi_x(v) + \langle u-v, \nabla_v \Phi_x(v) \rangle_g}$。例如,选择 黎曼 度量衡 $\Phi_x=\norm{\cdot}_g^2$ 接下来  $D_x(u,v)=\norm{u-v}^2_g$  (单位:千美元) $u,v\in T_x\gM$.
+
+
+\subsection{复数上的概率路径}
+
+\highlight{边际概率路径} 如欧氏案 \eqref{e:p_t}:
+\begin{equation}\label{e:riemannian_p_t}
+    p_t(x) = \int_\gM p_t(x|x_1)q(x_1) \dd \vol_{x_1},%
+\end{equation}
+地点 $p_{t|1}(x|x_1)$ 这是 \highlight{条件概率路径} 定义在复数上。
+我们还需要边界限制
+\begin{equation}\label{e:riemannian_p_q_interp}
+    p_0=p, \quad p_1=q. %
+\end{equation}
+例如,这些限制可以通过要求有条件的路径来实现 $p_{t|1}(x|x_1)$ 满足
+\begin{equation}\label{e:riemannian_p_t_cond_boundary}
+    p_{0|1}(x|x_1) = \pi_{0|1}(x|x_1), \text{ and  } p_{1|1}(x|x_1)=\delta_{x_1}(x),
+\end{equation}
+地点 $\pi_{0|1}$ 是有条件的耦合, $\pi_{0|1}(x_0|x_1)=\pi_{0,1}(x_0,x_1)/q(x_1)$.
+
+\subsection{多重的边缘化诡计}
+
+边际速度场的边际化诡计(\cref{thm:fm_main})很容易适用于黎曼尼亚案.
+考虑 \highlight{有条件的速度场} $u_t(x|x_1)\in\gU$ 这样 
+\begin{equation}\label{e:riemannian_u_t|1_generates_p_t|1}
+    u_{t}(\cdot|x_1) \text{ generates } p_{t|1}(\cdot|x_1).
+\end{equation}
+
+接下来, \highlight{边际速度} 字段 $u_t(x)$ 按下列条件速度的平均值给出,
+\begin{equation}\label{e:riemanniam_u_t}
+    u_t(x) = \int_\gM u_t(x|x_1)p_{1|t}(x_1|x) \dd \vol_{x_1}, %
+\end{equation}
+根据贝耶斯的PDF规则,我们得到了
+\begin{equation} 
+p_{1|t}(x_1|x) = \frac{p_{t|1}(x|x_1)q(x_1)}{p_t(x)},
+\end{equation}
+定义 $x\in\gM$ (单位:千美元) $p_t(x)>0$。 。 。
+
+边缘化的诡计\cref{thm:fm_main}对于黎曼一案,需要调整 \cref{as:p_t} 内容如下:
+\begin{myframe}
+\begin{assumption}\label{as:riemannian_p_t}
+$p_{t|1}(x|x_1)$ 这是 $C^\infty([0,1)\times \gM)$ 和 $u_t(x|x_1)$ 这是 $C^\infty([0,1)\times \gM,\gM)$ 作为函数 $(t,x)$此外,我们假定: $q$ 已获得援助, \ie, $q(x_1)=0$ 某定边集之外或 $\gM$ 紧凑;以及 $p_t(x)>0$ 向所有人开放 $x\in\gM$ 和 $t\in[0,1)$.
+\end{assumption}    
+\end{myframe}
+我们现在准备声明: \highlight{移动边际化} 定理 :
+\begin{myframe}
+    \begin{theorem}[移动边际化]\label{thm:rfm_main} 假设 \ref{as:riemannian_p_t},如果 $u_t(x|x_1)$ 具有条件整合并生成条件概率路径 $p_t(\cdot|x_1)$ 然后是边际速度场 $u_t(\cdot)$ 生成边际概率路径 $p_t(\cdot)$.
+\end{theorem}
+\end{myframe}
+以 \highlight{有条件的}我们是指从"大规模保护定理"中 设定的整合条件 \eqref{e:manifold_integrable}:
+\begin{align}\label{e:riemannian_conditional_integrable}
+    \int^1_0\int_\gM\int_\gM \norm{u_t(x|x_1)}_g p_{t|1}(x|x_1) q(x_1) \dd \vol_{x_1} \dd \vol_{x} \dd t &< \infty
+\end{align}
+证明: \cref{thm:rfm_main} 正在重复 \cref{thm:fm_main} 并给出于 \cref{a:manifold_marginalization_trick}.
+
+
+
+\subsection{黎曼 流匹配损失}
+
+那个 \highlight{黎曼有条件的流匹配损失(RCFM)} 读取
+\begin{equation}\label{e:rcfm_loss}
+    \gL_{\RCFM}(\theta) = \E_{t,X_1,X_t\sim p_{t|1}(\cdot|X_1)}D_{X_t}\parr{u_t(X_t|X_1),u_t^\theta(X_t)}.%
+\end{equation}
+再说一遍,我们的等价: 
+\begin{myframe}
+\begin{theorem}\label{thm:rcfm}
+    黎曼流匹配损失和黎曼条件流匹配损失的梯度吻合:
+    \begin{equation}
+        \nabla_\theta \gL_{\RFM}(\theta) = \nabla_\theta \gL_{\RCFM}(\theta).
+    \end{equation}
+\end{theorem}
+\end{myframe}
+
+上述定理可以使用 \cref{prop:bregman_gradient} 与 $X=X_t$, $Y=u_t(X_t|X_1)$, $g^\theta(x)=u_t^\theta(x)$,并整合 w.r.t.~$t\in[0,1]$.
+
+
+\subsection{通过预测的有条件流}
+
+在确定了如何用区域合作框架的丧失来学习流模型之后,我们不得不具体说明条件概率路径及其生成速度场。
+类似 \cref{s:conditional_flows},我们首先说明相应的有条件流量的要求 $\psi:[0,1)\times \gM \times \gM \too \gM$,这样 $p_{t|1}(\cdot|x_1)$ 满足边界条件 \eqref{e:riemannian_p_t_cond_boundary}。 。 。
+那个 \highlight{有条件流量模式} 这是
+\begin{equation}
+    X_{t|1} = \psi_t(X_0|x_1), \quad \text{ where } X_0\sim \pi_{0|1}(\cdot|x_1), %
+\end{equation}    
+地点 \highlight{有条件流} 这是
+\begin{equation}\label{e:riemannian_psi}
+    \psi_t(x|x_1) = \begin{cases}
+        x & t=0 \\
+        x_1 & t=1
+    \end{cases}, \ \text{ is smooth in } t,x \text{ and diffeomorphism in $x$ on } \gM. %
+\end{equation}
+
+
+我们在欧氏空间的分析侧重于附带条件的流,因为这些流是易于计算(模拟无)的丰富的附带条件的流。
+不幸的是,组合 $\alpha_t x_1 + \sigma_t x_0$ (单位:千美元) $\alpha_t+\sigma_t\ne1$ 不自然地被定义在多面体上。 案件多重模拟 $\alpha_t+\sigma_t=1$ 将使用大地测量插值。
+确实 \citet{chen2024flow} 提议通过沿大地测量曲线移动来建立有条件的流量,特别是将欧氏空间沿直线移动的有条件的OT路径概括起来(见 \cref{thm:cond_ot}) (中文(简体) ). 大地测量学代表了欧氏空间中两个点之间最短的路径,缩小为直线.
+对于多面体,我们定义 \highlight{大地测量条件流} 作为
+\begin{equation}\label{e:exp_log}
+    \psi_t (x_0|x_1)= \exp_{x_0} (\kappa(t) \log_{x_0}(x_1)), \quad t\in[0,1],%
+\end{equation}
+地点 $\kappa(t):[0,1]\too[0,1]$ 单调增加的排程器满足 $\kappa(0)=0$ 和 $\kappa(1)=1$,确保所有 $x_0$ 被推为 $x_1$ 时间 $t=1$。在 $x\in\gM$, $\exp_x:T_x\gM\too \gM$, $v\mapsto \exp_x(v)$时返回终点 $t=1$ 的大地测量学 $x$ 带有初始速度 $v$。对数映射 $\log_{x}:\gM\too  T_xM$, $y\mapsto \log_x(y)$,是指数图的反向。 在欧氏空间中,指数图只是矢量加法,对数图则是矢量减法.
+现在,如果我们插入这些 \eqref{e:exp_log},我们得到 $\psi_t (x_0|x_1)= x_0 + \kappa(t)(x_1-x_0)$选择 $\kappa(t)=t$ 我们恢复有条件的OT流量。
+
+对于带有闭式指数图和对数图的简单多面体,这一构筑使得可以对多面体上的训练流进行模拟无配方,与基于多面体的扩散模型方法相比,这可以说是一个明显的优势 \citep{de2022riemannian,huang2022rimannian,lou2023scaling}。 。 。
+特别是,多重扩散模型需要从训练中模拟样本。 $p_t$,并且必须使用数倍计分函数的近似值。
+
+尽管如此,虽然建立大地测量条件流是一种自然构造,但对于没有封闭式指数和对数地图的普通多面体,大地测量学可能难以计算 {和/或引入不受欢迎的偏差,例如在边界点集中的概率。 ]
+为了克服在计算大地测量学和/或注入所期望的隐含偏差方面的困难,人们可以寻求平滑距离功能的替代概念, $\dist(\cdot,\cdot):\gM\times\gM\too\Real_{\geq 0}$,并要求有条件的流量满足
+\begin{equation}\label{e:dist_cond_flow}
+    \dist(\psi_t(x_0|x_1),x_1) = \bar{\kappa}(t)\dist(x_0,x_1),
+\end{equation}
+地点 $\bar{\kappa}(t)=1-\kappa(t)$。这将确保有条件的流量将所有概率集中在 $x_1$ 时间 $t=1$ 下述条件:
+\begin{enumerate}
+    \item \emph{非负数}: $\dist(x,y)\geq 0$ 向所有人开放 $x,y\in \gM$.
+    \item \emph{阳性}: $\dist(x,y)=0$ 如果且只有在 $x=y$.
+    \item \emph{非变性}: $\nabla \dist(x,y)\neq 0$ 如果且只有在 $x\neq y$.
+\end{enumerate}
+
+\citet{chen2024flow} 显示最小的规范条件速度场对应的流量满足 \eqref{e:dist_cond_flow} 有表格 :
+\begin{equation}\label{e:riemannian_cond_ut}
+    u_t(x|x_1) = \frac{d \log \bar{\kappa}(t)}{\dd t}\dist(x,x_1)\frac{\nabla \dist(x,x_1)}{\norm{\nabla \dist(x,x_1)}^2_g},
+\end{equation}      
+\begin{wrapfigure}[13]{r}{0.4\textwidth}
+  \begin{center} \vspace{-10pt}   \includegraphics[width=0.38\textwidth]{assets/rfm.pdf}
+  \end{center}
+  \caption{有条件流在多 $\gM$.}\label{fig:rfm}
+\end{wrapfigure}
+预先测量的非退化性要求确保速度场无连续性, $u_t(x|x_1)\propto 1/{\norm{\nabla \dist(x,x_1)}_g}$. 特别注意到大地测量条件流量 \eqref{e:exp_log} 满意 \eqref{e:dist_cond_flow} 选择 $\dist=\dist_g$时, $\dist_g$ 是大地测量距离。 在一般几何上使用光谱距离是选择替代预测的一个实例 \citep{chen2024flow},而有条件的速度提供了从 $p_t(x|x_1)$ 通过模拟。 重要的是,虽然附带预测值的有条件流量需要训练中的模拟-类似在多倍体上的扩散模型-与分数函数的近似值相比,速度场仍然能够准确恢复.
+
+另一个问题是,通过大地测量插图界定的有条件流和预测都可能出现奇数, \eg,用于紧凑的倍体。 例如,在二层,大地测量功能 $\dist(x,x_1)$ 在反波达尔点没有区别 $x=-x_1$此外,任何平滑的功能,如 $x\mapsto \dist(x,x_1)$ 将显示至少两个临界点(最大和最小),其中速度在 \eqref{e:riemannian_cond_ut} 未定义。 然而,这类问题点的集合一般都很小(实际上通常为零体积). 因此,这个问题在实践中不会造成问题,至少在我们知道的情况中。
+
+
+无论如何,为了处理这个问题,我们可以在大地测量条件流中增加一个增加的排程器。 也就是说,使用  $\bar{\kappa}(t,x,x_1)$,这也取决于 $x,x_1$ 准备 \eqref{e:exp_log} 全球平滑。 为了处理预测条件流量的零梯度问题,我们可以放松非退化性要求如下:
+\begin{itemize}
+    \item[3.]  \emph{无退化(松动)}: 集的音量 $\gA_y = \set{x\in \gM \, \vert \,  \nabla \dist(x,y)=0 \text{ and } x\ne y } $ 这是 $0$ 向所有人开放 $y\in \gM$.
+\end{itemize}
+
+
+
+
+
+\begin{pbox}[label={ex:fm_riemannian}]{利用CFM目标对球体进行大地测量流训练}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+import torch
+from flow_matching.path import GeodesicProbPath, PathSample
+from flow_matching.path.scheduler import CondOTScheduler
+from flow_matching.utils.manifolds import Sphere
+
+model = ...  # Define a trainable velocity model
+optimizer = torch.optim.Adam(model.parameters())
+loss_fn = torch.nn.MSELoss()  # Any Bregman divergence
+
+manifold = Sphere()
+scheduler = CondOTScheduler()
+path = GeodesicProbPath(scheduler=scheduler, manifold=manifold)  
+
+for x_0, x_1 in dataloader:  # Samples from $\pi_{0,1}$ of shape [batch_size, *data_dim]
+    t = torch.rand(batch_size)  # Randomize time $t \sim U[0,1]$
+    sample: PathSample = path.sample(t=t, x_0=x_0, x_1=x_1)  # Sample the conditional path
+    
+    model_output = model(sample.x_t, sample.t)
+    projected_model_output = manifold.proju(sample.x_t, model_output)  # Project to tangent space
+    
+    loss = loss_fn(projected_model_output, sample.dx_t)  # CFM loss
+    
+    optimizer.zero_grad()  
+    loss.backward()
+    optimizer.step()
+\end{minted}
+\end{pbox}
+
+
+\pagebreak
+\section{连续时间 马尔可夫 链模型}\label{sec:ctmcm}
+
+本节介绍 \highlight{连续时间马尔可夫链(CTMCs)} 作为流的替代生成建模,使用生成离散数据的个案, \ie,位于离散(和有限)状态空间中的数据。
+CTMC是构成Discrete 流匹配(DFM)生成建模范式背后的构件的马尔可夫进程. \cite{campbell2024generative,gat2024discrete},后在~讨论\cref{sec:discreteflow}。 。 。
+因此,本节类似于 \cref{s:flow_models},其中,我们介绍了流作为源流匹配(FM)的生成建模范式(FM)背后的构件.
+
+
+\subsection{分散状态空格和随机变量}
+
+考虑限定版本 $\Real^d$ 作为我们的国家空间 $\gS = \gT^d$时, $\gT = [K] = \set{1,2,\ldots,K}$,有时叫 \highlight{词汇}。 。 。
+样本和状态表示于 $x=(x^1,\ldots,x^d)\in \gS$时, $x^i\in \gT$ 单坐标或单坐标 \highlight{符号}我们将同样使用状态 $y,z\in\gS$。 。 。
+下一个 $X$ 表示在状态空间中带值的随机变量 $\gS$的概率, \highlight{概率质量函数( PMF)} $p_X:\gS\too\Real_{\geq 0}$,这样 $\sum_{x\in \gS}p_X(x) = 1$,以及事件的概率 $A\subset \gS$ 状态
+\begin{equation}
+    \sP(X\in A) = \sum_{x\in A} p_X(x).
+\end{equation}
+标注 $X\sim p_X$ 或 $X\sim p_X(X)$ 说明 $X$ 拥有 PMF $p_X$。 。 。
+那个 $\delta$ 离散情况下的PMF定义如下: 
+\begin{equation}
+    \delta(x,z) = \begin{cases}
+        1 & x=z, \\ 0 & \text{else}.
+    \end{cases}
+\end{equation}
+有时我们也会定义 $\delta$ 代号上的PMF,例如: $\delta(x^i,y^i)$对于一些 $x^i,y^i\in \gT$.
+
+
+
+\subsection{CTMC生成建模}
+
+那个 \highlight{CTMC 型号} 是一个 $\gS$- 随机变量的视时间而定的家族 $(X_t)_{0\leq t \leq 1}$ 形成一个以 \highlight{概率转换内核} $\tkernel_{t+h|t}$ 通过
+\begin{myframe}
+\begin{equation}
+    \tkernel_{t+h|t}(y|x) \defe \sP(X_{t+h}=y \vert X_t = x) = \delta(y,x) + h u_t(y,x) + o(h), \text{ and } 
+    \sP(X_0 = x)= p(x),\label{e:ctmc_model} %
+    \end{equation}
+\end{myframe}
+
+\begin{wrapfigure}[13]{r}{0.3\textwidth}
+  \includegraphics[width=0.3\textwidth]{assets/ctmc/ctmc_general.pdf}  
+  \caption{CTMC模式的定义是规定各州之间的概率率(速度)。}\label{fig:ctmc_general}
+\end{wrapfigure}
+
+其中PMF $p$ 表示进程的初始分配时间 $t=0$,以及 $o(h)$ 是任意函数满足 $o(h)/h\too 0$ 作为 $t\too 0$。 。 。
+价值 $u_t(y,x)$,调用 \highlight{费率} 或 \highlight{速度},表示作为时间函数的状态之间概率转换的速度。
+我们是指所有关节 $\sP(X_{t_1}=x_1,\ldots,X_{t_n}=x_n)$,用于任意 $0\leq t_1 < \cdots < t_n \leq 1$ 和 $x_{i}\in\gS$, $i\in[n]$,以这种方式定义。
+
+
+确保过渡的可能性 $p_{t+h|t}(y|x)$ 通过 \eqref{e:ctmc_model},速度需要满足以下条件: \highlight{费率条件}:
+\begin{equation}
+    u_t(y,x)\geq 0 \text{ for all } y\ne x\text{, and } \sum_y u_t(y,x)=0. \label{e:rate_conds}%
+\end{equation}
+如果其中一个条件失败,那么过渡概率 $p_{t+h|t}(\cdot|x)$ 改为负数或等于 $c \neq 1$ 任意小 $h>0$.
+\Cref{e:ctmc_model} 他扮演着与 \cref{e:flow_model} 和 \cref{e:flow} 当我们定义 流生成建模。
+那个 \emph{边际概率} 进程 $X_t$ 由PMF表示 $p_t(x)$ 时间 $t \in[0,1]$。 。 。
+那么,类似地 \cref{def:generates} 就流而言,我们说
+\par %
+\begin{myframe}
+\begin{equation}\label{def:generates_ctmc}
+    u_t \text{ \highlight{generates} } p_t \text{ if there exists } p_{t+h|t} \text{ satisfying } \eqref{e:ctmc_model} \text{ with marginals } p_t.
+\end{equation}
+\end{myframe} 
+
+\paragraph{模拟CTMC.}
+
+样本 $X_t$样本 $X_0\sim p$ 并采取步骤使用 \highlight{欧拉方法}:
+\begin{equation}\label{e:ctmc_euler_naive}
+    \sP(X_{t+h} = y \ \vert \ X_t ) =  \delta(y,X_t) + hu_t(y,X_t). %
+\end{equation}
+根据 \eqref{e:ctmc_model},这些步骤引入 $o(h)$ 更新概率错误 。
+实际上,这意味着我们需要一个足够小的 $h>0$ 确保右侧进入 \eqref{e:ctmc_euler_naive} 仍然是有效的PMF。
+一种可能的解决办法是确保任何选择 $h>0$ 生成有效的PMF,并保持 $o(h)$ 概率的局部错误如下: \highlight{欧拉方法}:
+\begin{align}\label{e:ctmc_euler}
+    \sP(X_{t+h} = y \ \vert \ X_t ) =  \begin{cases}
+       \exp\brac{h u_t(X_t,X_t)} & y=X_t\\
+       \frac{u_t(y,X_t)}{\abs{u_t(X_t,X_t)}}\parr{1-\exp\brac{hu_t(X_t,X_t)}} & y\ne X_t
+    \end{cases}.%
+\end{align}
+
+\subsection{概率路径和科尔莫戈罗夫方程} 
+与连续案件中的连续性等式类似,边际概率 $p_t$ CTMC型号 $(X_t)_{0\leq t \leq 1}$  特征为: \highlight{科尔莫戈罗夫方程式}
+\begin{equation}\label{e:kolmogorov}
+    \frac{\dd}{\dd t}p_t(y) = \sum_{x} u_t(y,x) p_t(x). %
+\end{equation}
+以下古典定理(另见定理5.1和5.2 in). \cite{coddington1956theory})描述了这种线性同质ODE系统的独特解决方案的存在.
+\begin{myframe}\begin{theorem}[线性 ODE 存在和独有性]\label{thm:linear_system_ode_existence_and_uniqueness}
+      若为 $u_t(y,x)$ 包含 $C([0,1))$ (持续的时间),然后有一个独特的解决方案 $p_t(x)$ 至科尔莫戈罗夫方程 \eqref{e:kolmogorov},用于 $t\in [0,1)$ 满意 $p_0(x)=p(x)$.
+    \end{theorem}
+\end{myframe}
+对于CTMC来说,解决方案保证永远存在 $t\in[0,1)$ 并且不需要附加条件(不同于在 \cref{thm:ode_existence_and_uniqueness}) (中文(简体) ).
+科尔莫戈罗夫方程式与连续方程式有着密切的联系 \eqref{e:continuity}。 。 。
+重排右侧 \eqref{e:kolmogorov} 根据利率条件的产量 
+\begin{align*}
+    \sum_x u_t(y,x)p_t(x) &\overset{\eqref{e:rate_conds}}{=} 
+    \overbrace{\sum_{x \ne y} u_t(y,x) p_t(x)}^{\text{{incoming flux}}} - \overbrace{\sum_{x \ne y} u_t(x,y) p_t(y)}^{\text{{outgoing flux}}} \\
+    &\,\,\,= -\sum_{x\ne y} \brac{j_t(x,y) - j_t(y,x)},
+\end{align*}
+地点 $j_t(y,x)\defe u_t(y,x)p_t(x)$ 这是 \emph{概率通量} 描述从状态移动的概率 $x$ 为状态 $y$ 每单位时间。
+输出通量的过量定义为: \highlight{差异},使 Kolmogorov 方程式与其中描述的结构相同。 \cref{ss:continuity_equation} 持续方程 \citep{gat2024discrete}。 。 。
+
+以下成果是CTMC框架中构建概率路径和速度的主要工具:
+\begin{myframe}
+    \begin{theorem}[分散保护]\label{thm:discrete_mass_conservation}
+    让 $u_t(y,x)$ 进入 $C([0,1))$ 和 $p_t(x)$ a PMF 中 $C^1([0,1))$ 及时 $t$。然后,以下是等同的:
+    \begin{enumerate}
+        \item $p_t,u_t$ 满足 Kolmogorov 方程式 \eqref{e:kolmogorov} (单位:千美元) $t\in[0,1)$,以及 $u_t$ 满足费率条件 \eqref{e:rate_conds}.
+        \item $u_t$ 生成 $p_t$ 意为 \ref{def:generates_ctmc} (单位:千美元) $t\in[0,1)$.
+    \end{enumerate}
+    \end{theorem}
+\end{myframe}
+证明: \cref{thm:discrete_mass_conservation} 以 \cref{a:discrete_mass_conservation}.
+
+
+\pagebreak
+\subsubsection{保持速度的可能性}\label{s:probability_preserving}
+
+由于 " 分散的大规模保护 " (第12条)。\cref{thm:discrete_mass_conservation}),如果速度 $u_t(y,x)$ 生成概率路径 $p_t(x)$,则 
+\begin{equation}
+    \tilde{u}_t(y,x) =  u_t(y,x)+v_t(y,x) \text{ generates } p_t(x),
+\end{equation}
+只要我们... $v_t(y,x)$ 满足费率条件 \eqref{e:rate_conds} 并解决 \highlight{无差异速度} 等式 
+\begin{equation}\label{e:discrete_div_free}
+    \sum_x v_t(y,x) p_t(x) = 0. %
+\end{equation}
+事实上, $\tilde{u}_t(y,x)$ 解决 Kolmogorov 方程 :
+\begin{equation*}
+    \sum_x \tilde{u}_t(y,x) p_t(x) = \sum_x u_t(y,x) p_t(x) = \dot{p}_t(y),
+\end{equation*}
+显示在采样过程中可以增加无差异速度而不改变边际概率。
+在下文所述从离散流匹配模型中取样时,这将是一个有用的事实。
+
+\section{离散流匹配}\label{sec:discreteflow}
+
+值得注意的是,流匹配蓝图在~\cref{fig:blueprint} 从连续的个案到离散的个案无缝地执行,从而产生 \highlight{分散流匹配 (DFM)} 框架~\citep{campbell2024generative, gat2024discrete}。 。 。
+与连续例类比,首先定义概率路径 $p_t$ 介于源 PMF 之间的插值 $p$ 目标PMF $q$。 。 。
+其次,我们想找到一个CTMC模型 $(X_t)_{0\leq t \leq 1}$,由可学习速度定义 $u^\theta_t$,生成概率路径 $p_t$。 。 。
+最后,我们训练 $u^\theta_t$ 通过最小化定义不同流匹配损失的布雷格曼差异。
+总之,这是为了解决流匹配问题的离散版本~\eqref{prob:gen_flow}.
+
+
+
+\subsection{数据和组合}
+
+我们的目标是转移样本 $X_0\sim p$ 来源 PMF $p$ 切换到样本 $X_1\in q$ 目标PMF $q$时, $X_0,X_1 \in\gS$ 是两辆RV,每辆在状态空间中取值 $\gS$。 。 。
+来源和目标样本可通过独立组合方式进行关联 $(X_0,X_1)\sim p(X_0)q(X_1)$,或通过一般的PMF耦合法进行关联 $\pi_{0,1}(x_0,x_1)$。 。 。
+例如,文本翻译数据考虑组合数据 $(x_0, x_1)$ 代表用两种不同语言书写的同一文件。
+另一种应用,如文本生成,涉及独立配对 $p(x_0)$ 要么统一概率超过 $\gS$ 给予所有状态同等的概率,或添加一个特殊符号 $\mask$ 到词汇表 $\gT$, \ie, $\gT\cup \set{\mask}$,并考虑 $\pi_{0,1}(x_0,x_1) = \delta(x_0,\mask)q(x_1)$。任意一辆房车 $X_0\sim \delta(X_0,\mask)$ 是常数RV $X_0=(\mask,\ldots,\mask)$.
+
+
+\subsection{偏差概率路径}
+
+FM配方的下一步是像往常一样规定一个概率路径 $p_t$ 内插 $p$ 和 $q$。 。 。
+跟踪~\cref{s:general_conditioning_and_main_theorem},我们把这些物体附加在普通的RV上 $Z \sim p_Z$ 在某些任意空格中获取值 $\gZ$。 。 。
+那个 \highlight{边际概率路径} 形式
+\begin{equation}\label{e:p_t_discrete}
+    p_t(x) = \sum_{z \in \gZ} p_{t|Z}(x|z) p_Z(z), %
+\end{equation}
+地点 $p_{t|Z}(\cdot|z)$ 是有条件的 PMF,边概率路径满足了边界限制 $p_0=p$ 和 $p_1=q$.
+
+\subsection{边缘化诡计}
+
+边缘化诡计(参见 \cref{s:general_conditioning_and_main_theorem}(a) 向单独个案的转移 \citep{campbell2024generative,gat2024discrete}。 。 。
+假设 \highlight{有条件的速度场} $u_t(\cdot,\cdot|z)$ 生成 $p_t(\cdot|z)$ 意为 \eqref{def:generates_ctmc},我们得到 \highlight{边际速度场}
+\begin{equation}
+    u_t(y,x) = \sum_{z} u_t(y,x|z) p_{Z|t}(z|x) = \E\brac{ u_t(y,X_t|Z)  \ \vert \ X_t=x },\label{e:u_t_discrete}
+\end{equation}
+为所有人定义 $x,y\in \gS$ 地点 $p_t(x)>0$,和 房车 $X_t\sim p_{t|Z}(\cdot|Z)$。 。 。
+用贝叶斯的规矩,我们就能
+\begin{equation}
+    p_{Z|t}(z|x) = \frac{p_{t|Z}(x|z)p_Z(z)}{p_t(x)}.
+\end{equation}
+以证明边际化Trick定理的离散版本(\cref{thm:fm_main}),假设: 
+\begin{myframe}
+\begin{assumption}\label{as:discrete_marginalization}
+$p_{t|Z}(x|z) \in C^1([0,1))$, $u_t(y,x|z) \in C([0,1))$,以及 $p_{t}(x)>0$ 向所有人开放 $x\in\gS$ 和 $t\in [0,1)$.
+\end{assumption}    
+\end{myframe}
+正如在连续案件中所发生的那样,假设 $p_t>0$ 在实际中温和,因为我们总是可以使用 $(1-(1-t)\eps)\cdot p_{Z|t} + (1-t)\eps\cdot p_{\text{uni
+}}$时, $p_{\text{uni}}$ 统一分布于 $\gS$,以及 $\eps>0$ 是专横的小。
+我们不准备声明和证明结果。
+\begin{myframe}
+\begin{theorem}[分散边际化诡计]\label{thm:dfm_main}
+    假设 \ref{as:discrete_marginalization},如果 $u_t(y,x|z)$ 生成 $p_{t|Z}(x|z)$ 然后是边际速度 $u_t(y,x)$ 输入 \eqref{e:u_t_discrete} 生成 $p_t(x)$ 输入 \eqref{e:p_t_discrete} (单位:千美元) $t\in[0,1)$.
+\end{theorem}    
+\end{myframe}
+
+\begin{proof}
+证据在概念上与连续案件相似. 从计算开始 : 
+    \begin{align*}
+        \frac{\dd}{\dd t}p_t(y) &= \sum_{z} \frac{\dd}{\dd t}p_{t|Z}(y|z) p_Z(z) \\ &\overset{({i})}{=} \sum_{z} \brac{\sum_x u_t(y,x|z) p_{t|Z}(x|z)}p_Z(z) \\
+        &\overset{({ii})}{=} \sum_{x} \brac{ \sum_{z} u_t(y,x|z)\frac{p_{t|Z}(x|z)p_Z(z)}{p_t(x)}} p_t(x) \\
+        &\overset{({Bayes})}{=} \sum_{x} \overbrace{\sum_z u_t(y,x|z)p_{Z|t}(z|x)}^{{u_t(y,x)}} p_t(x),
+    \end{align*}
+    (一) 平等: \cref{thm:discrete_mass_conservation} 而事实上, $u_t(y,x|z)$ 生成 $p_{t|Z}(y|z)$。 。 。
+等 ({ii}) 源于乘法和除法 $p_t(x)$ 这被认为是积极的。
+因此, $u_t(y,x)$ 满足科尔莫戈罗夫方程式 $p_t$。 。 。
+还有, $u_t(y,x)$ 满足费率条件 \eqref{e:rate_conds},因为每个 $u_t(y,x|z)$ 满足他们。
+终于, $u_t(y,x) \in C([0,1))$ 因为两者 $u_t(y,x|z)$ 和 $p_{Z|t}(z|x)$ 包含 $C([0,1))$。 。 。
+特别是, $p_{Z|t}(z|x) \in C([0,1))$ 从假设  $p_t(x)>0$ (单位:千美元) $t\in [0,1)$。 。 。
+以 \cref{thm:discrete_mass_conservation},并且因为 $u_t(x,y)$ 满足科尔莫戈罗夫方程式 $p_t$ 和速率条件,它产生 $p_t$ 意为 \eqref{def:generates_ctmc}.
+\end{proof}
+
+\subsection{离散流匹配损失}
+构建CTMC生成建模 $(X_t)_{0\leq t\leq 1}$ 我们参数化一个速度场 $u_t^\theta(y,x)$ 有参数 $\theta$, \eg使用神经网络。 一个是建造神经网络,以满足速率条件 \cref{e:rate_conds}编辑 \highlight{离散流匹配损失}  用于训练CTMC模型的定义是:
+\begin{equation}\label{e:dfml}
+    \gL_{\DFM}(\theta) = \E_{t,X_t\sim p_t} D_{X_t}(u_t(\cdot,X_t), u_t^\theta(\cdot,X_t)), %
+\end{equation}
+(单位:千美元) $t\sim U[0,1]$ 和 $u_t(\cdot,x)\in \Real^{\gS}$ 满足利率条件。
+这意味着 $u_t(\cdot,x) \in \Omega_x$时,
+\begin{equation}
+\label{eq:dfm_omega_x}
+    \Omega_x = \set{ v\in \Real^{\gS} \ \Bigg\vert \  v(y)\geq 0 \ \forall  y\ne x, \text{ and } v(x)=-\sum_{y\ne x} v(y) } \subset \Real^\gS,
+\end{equation}
+是一个凸轮,和 $D_x(u,v)$ 是使用对流函数定义的布雷格曼差 $\Phi_x:\Omega_x \too \Real$。 。 。
+那个 \highlight{有条件的分散流匹配损失} 形式 
+\begin{equation}\label{e:cdfm}
+   \gL_{\CDFM}(\theta) = \E_{t,Z, X_t\sim p_{t|Z}} D_{X_t}(u_t(\cdot,X_t|Z), u_t^\theta(\cdot,X_t)). %
+\end{equation}
+
+再说一次,这两个损失 \eqref{e:dfml} 和 \eqref{e:cdfm} 两者提供相同的学习梯度。
+\begin{myframe}
+\begin{theorem}\label{thm:cdfm}
+    离散流匹配损失和有条件离散流匹配损失的梯度吻合:
+    \begin{equation}
+        \nabla_\theta \gL_{\DFM}(\theta) = \nabla_\theta \gL_{\CDFM}(\theta).
+    \end{equation}
+    特别是,条件差异匹配损失的最小化是边际速度  
+    \begin{equation}
+        u_t^\theta(y,x) = \E\brac{ u_t(y,X_t|Z) \ \vert \ X_t=x }.
+    \end{equation}
+\end{theorem}
+\end{myframe}
+证据是: \cref{prop:bregman_gradient} 设置时 $X=X_t$, $Y=(X_t,Z)$,定义 $f:\gS^2\too \Real^\gS$ 作为 $(x,z)\mapsto u_t(\cdot,x|z)\in \Real^\gS$,并结合 $t\in[0,1]$.
+
+
+
+\subsection{因素化路径和速度} 
+\begin{wrapfigure}[16]{r}{0.3\textwidth}
+  \begin{center}    \includegraphics[width=0.3\textwidth]{assets/ctmc/ctmc_factorized.pdf}  
+  \caption{系数化的CTMC模型只允许在最多一个坐标(token)的不同状态之间出现非零速率(速度). }\label{fig:ctmc_factorized}
+  \end{center}
+\end{wrapfigure}
+
+如果按所述执行DFM,我们需要学习模式 $u_t^\theta(y, x)$- 例如,神经网络 - 输出率 \emph{全部} 可能状态 $y\in \gS = \gT^d$。 。 。
+这将产生巨大的产出层面 $K^d$,对于常见序列长度不适用 $d$ 和词汇大小 $K$。 。 。
+解决这一问题的一个补救办法是: \highlight{因素化速度} \citep{campbell2022continuous},
+\begin{equation}\label{e:factorized_velocity} 
+    u_t(y,x) = \sum_i \delta(y^{\bar{i}}, x^{\bar{i}}) u_t^i(y^i,x), %
+\end{equation}
+地点 $\bar{i}=(1,\ldots,i-1,i+1,\ldots,d)$ 表示所有指数,不包括 $i$。 。 。
+因此,上述因子化速度连接状态 $x$ 为状态 $y$ 只有在最多一个符号上,这些变化才不同。
+在使用因数化速度时,我们只需要模拟 $u_t^i(y^i,x)$,这些定义充分界定 $u_t(y,x)$。 。 。
+依次为: $u_t^i(y^i,x)$ 是一个可以学习的模型接受 $x\in \gS$ 并返回一个标尺 $u_t^i(y^i,x)\in \Real$,为所有人 $i\in [d]=\set{1,2,\ldots,d}$ 和 $y^i\in \gT$。 。 。
+因此,模型的输出具有可拉动的维度 $d\cdot K$因素化速度的费率条件 $u_t^i(y,x)$ 现在需要每个维度 $i\in [d]$:
+\begin{equation}
+    u_t^i(y^i,x)\geq 0 \text{ for all } y^i\ne x^i\text{, and } \sum_{y^i\in\gT}u^i_t(y^i,x)=0\quad \text{ for all }x\in\gS.
+\end{equation}
+
+
+\subsubsection{用因数化速度模拟 CTMC}\label{s:Simulating CTMC with factorized velocities}
+
+在使用因子化速度时,我们可以对CTMC模型进行坐标抽样 \citep{campbell2024generative}:
+\begin{align*}
+    \sP(X_{t+h}=y \ \vert \ X_t=x) &= \delta(y,x) + h\sum_{i}\delta(y^{\bar{i}},x^{\bar{i}})u_t^i(y^i,x) + o(h) \\
+    &= \prod_i\brac{\delta(y^i,x^i) + hu_t^i(y^i,x) + o(h)},
+\end{align*}
+第二平等源于 $\delta(y,x)=\prod_i \delta(y^i,x^i)$ 和身份
+\begin{equation*}
+ \prod_{i}\brac{a^i+h b^i} = \prod_{i}a^i + h\sum_i (\prod_{j\ne i}a^{j}) b^i + o(h).   
+\end{equation*}
+因此,最多 $o(h)$ 顺序,过渡内核因子化以协调-明智的独立过渡
+\begin{align}\label{e:sampling_factorized_per_coord}
+    \sP(X_{t+h}^i = y^i \ \vert \ X_t=x) &= \delta(y^i,x^i) + hu^i(y^i,x) + o(h).
+\end{align}
+这些都可以用欧拉法做样本 \eqref{e:ctmc_euler} 每个坐标。
+有趣的是,连续的流匹配也享有类似的要素化 $u_t(x) = [u_t^1(x),\ldots, u_t^d(x)]\in \Real^d$时, $\dot{X}^i_t(x)=u^i_t(X_t)$ 确定坐标的更改 $i$,并且可以独立采样(连续FM中的“样本”只是决定性的)。 
+
+
+
+
+\subsubsection{以要素化速度构建概率路径}\label{s:building_paths_with_factorized_velocities}
+如果我们以某种方式构建概率路径,结果它具有因数化的速度(\cref{e:factorized_velocity}建筑。 接下来我们解释一下这个建筑 为此,我们定义 \highlight{系数化概率路径} 作为窗体的概率路径 : 
+\begin{equation}\label{e:p_t_factorized}
+    q_t(x) = \prod_i q^i_t(x^i). %
+\end{equation}
+然后,以下的结果表明,这些因子化概率路径具有因子化速度. 
+\begin{myframe}
+\begin{proposition}\label{prop:factorized_path}
+  让 $q_t(x)$ 作为参数化概率路径 \eqref{e:p_t_factorized}时, $u_t^i(y^i,x^i) \in C([0,1))$ 生成 $q_t^i(x^i)$。 。 。
+礛 $q_t$ 具有一种因子化的生成速度
+  \begin{equation}
+      u_t(y,x)=\sum_i \delta(y^{\bar{i}}, x^{\bar{i}})  u_t^i(y^i,x^i).
+  \end{equation}
+\end{proposition}
+\end{myframe}
+为了证明这一点,让我们指出PMF的边缘分布 $q(x)$ 由
+\begin{equation}
+q^i(x^i)\defe\sum_{x^{\bar{i}}}q(x)\, \quad q^{\bar{i}}(x^{\bar{i}}) \defe \sum_{x^i} q(x)
+\end{equation}
+\begin{proof}
+    让 $q_t$ 成为因数化概率路径 \eqref{e:p_t_factorized}。 。 。
+让 $u_t^i(y^i,x^i)$ 生成速度 $q_t^i(x^i)$。 。 。
+区别对待 $t$ 产量
+    \begin{align*}
+    \frac{\dd}{\dd t} q_t(y) &= \sum_i q_t^{\bar{i}}(y^{\bar{i}}) \frac{\dd}{\dd t}q_t^i(y^i) \\
+    &\overset{(i)}{=} \sum_i \brac{\sum_{x^{\bar{i}}} \delta(y^{\bar{i}}, x^{\bar{i}}) q_t^{\bar{i}}(x^{\bar{i}})} \brac{\sum_{x^i} u_t^i(y^i,x^i) q_t^i(x^i)} \\
+    &\overset{(ii)}{=}   \sum_x \brac{ \sum_i \delta(y^{\bar{i}}, x^{\bar{i}})  u_t^i(y^i,x^i) } q_t(x),
+\end{align*}
+  (一) 平等: $q_t^{\bar{i}}(y^{\bar{i}})=\sum_{x^{\bar{i}}} \delta(y^{\bar{i}}, x^{\bar{i}}) q_t^{\bar{i}}(x^{\bar{i}})$ 和科尔莫戈罗夫方程 \eqref{e:kolmogorov}。 。 。
+平等(二)源于改变归纳顺序,并指出,根据定义, $q_t$我们有 $q_t^{\bar{i}}(x^{\bar{i}})q_t^i(x^i)=q_t(x)$ 和 $\sum_{x^{\bar{i}}}\sum_{x^i}=\sum_x$.
+\end{proof}
+
+我们现在准备展示建造道路的主要工具 $p_t$ 与因数化速度,在任意 $p$ 和 $q$ \citep{campbell2024generative,gat2024discrete}.
+
+\begin{myframe}\begin{theorem}[差异化边际化]\label{thm:factorized_conditional_marginals}
+        考虑通过
+        \begin{equation}
+    p_t(x)=\sum_z p_{t|Z}(x|z)p_Z(z), \text{ with } p_{t|Z}(x|z)=\prod_i p_{t|Z}^i(x^i|z),  
+\end{equation}
+\ie,则条件路径在以下意义上将因素化: \cref{e:p_t_factorized}此外,假设 $u_t^i(y^i,x^i|z)$ 这是 $C([0,1))$ 生成 $p_{t|Z}^i(x^i|z)$ 输入 $C^1([0,1))$,以及 $p_t(x)>0$ 向所有人开放 $x\in \gS$ 和 $t\in[0,1)$那么,边际速度是 \begin{equation}\label{e:u_t_factorized}
+            u_t(y,x) = \sum_i \delta(y^{\bar{i}}, x^{\bar{i}})   u_t^i(y^i,x)
+\end{equation}     
+与 
+\begin{equation}\label{e:marginal_factorized_conditional_velocities}
+u_t^i(y^i,x) =  \sum_z u_t^i(y^i,x^i|z)p_{Z|t}(z|x) =\E\brac{u_t^i(y^i,X_t^i|Z) \vert X_t=x}
+\end{equation}
+生成 $p_t(x)$.
+    \end{theorem}
+\end{myframe}
+\begin{proof}
+根据 \cref{prop:factorized_path},将条件化路径 $p_{t|Z}(x|z)$ 将生成速度因素化 $u_t(y,x|z) = \sum_i \delta(y^{\bar{i}}, x^{\bar{i}})  u_t^i(y^i,x^i|z)$。 。 。
+因此, 
+    \begin{align*}
+        u_t(y,x) &\overset{(i)}{=} \sum_z u_t(y,x|z)p_{Z|t}(z|x) \\
+        &\overset{(ii)}{=} \sum_z \brac{\sum_i \delta(y^{\bar{i}}, x^{\bar{i}}) u_t^i(y^i,x^i|z)}p_{Z|t}(x|z) \\
+        &\overset{(iii)}{=} \sum_i \delta(y^{\bar{i}}, x^{\bar{i}})  \brac{ \sum_z u_t^i(y^i,x^i|z)p_{Z|t}(z|x) }. 
+    \end{align*}
+    (一) 平等: \eqref{e:u_t_discrete}。 。 。
+平等(二)源于以下假设: $p_{t|Z}$ 已经将速度因素化。
+平等(三)源于改变归纳顺序。
+因为 $p^i_{t|Z}(x^i|z) \in C^1([0,1))$ 和 $p_t(x)>0$,由此可见 $p_{t|Z}(x|z)\in C^1([0,1))$。 。 。
+同样,因为 $u_t^i(y^i,x^i|z) \in C([0,1))$,由此可见 $u_t(y,x|z) \in C([0,1))$。 。 。
+因此, \cref{thm:dfm_main} 意味着 $u_t(y,x)$ 生成 $p_t(x)$根据需要。
+\end{proof}
+
+
+通过使用 \cref{thm:factorized_conditional_marginals},我们可以设计一个概率路径 $p_t$ 在来源PMF之间进行要素化速度插值 $p$ 目标PMF $q$ 现如下。
+\begin{enumerate}%
+    \item 查找因子化的概率条件路径 $p_{t|Z}(x|z)=\prod_i p^i_{t|Z}(x^i|z)$ 因此,边缘 $p_t(x)$ 满意 $p_0=p$ 和 $p_1=q$.
+
+    \item 查找生成速度 $u_t^i(y^i,x^i|z)$ 改为: $p^i_{t|Z}(x^i|z)$。可以通过找到解决办法做到这一点。 $u_t^i(y^i,x^i|z)$ 至科尔莫戈罗夫方程式:
+\begin{equation}\label{e:dfm_factorized_continuity}
+    \sum_{x^i} {u_t^i(y^i,x^i|z)}p^i_{t|Z}(x^i|z) = \frac{\dd}{\dd t}p^i_{t|Z}(y^i|z), %
+\end{equation}
+向所有人开放 $y^i\in\gT$,固定值 $i\in[d], z\in\gZ$,以及 $t\in[0,1)$。 。 。
+作为评论, \eqref{e:dfm_factorized_continuity} 是一个定义不足的线性方程系统,与 $|\gT|$ 未知数(比整个状态空间少得多的未知数) $|\gS|$). 
+\end{enumerate}
+
+
+
+
+\subsubsection{与因素化速度相应的流}\label{s:conditional_loss_for_factorized_discrete}
+
+代表边际速度 $u_t^\theta$ 因素化速度 $u_t^{\theta,i}$ 允许以下有条件的流匹配损失
+\begin{equation}\label{e:cdfm_factorized}
+    \gL_{\CDFM}(\theta) = \E_{t,Z,X_t\sim p_{t|Z}} \sum_i D^i_{X_t}\parr{ u_t^i(\cdot,X_t|Z), u_t^{\theta,i}(\cdot,X_t) },
+\end{equation}
+地点 $t\sim U[0,1]$,以及 $u^i_t(\cdot,x|z),u_t^{\theta,i}(\cdot,x)\in \Real^{\gT}$ 满足利率条件。
+这意味着 $u^i_t(\cdot,x|z),u_t^{\theta,i}(\cdot,x) \in \Omega_{x^i}$ 在哪里,为 $\alpha\in \gT$,我们定义 
+\begin{equation}
+    \Omega_{\alpha} = \set{ v\in \Real^{\gT} \ \Bigg\vert \  v(\beta)\geq 0\ \forall  \beta \in \gT\setminus\set{\alpha},  \text{ and } v(\alpha)=-\sum_{\beta\ne \alpha} v(\beta) }\subset \Real^\gT.
+\end{equation}
+这是一个对流装置,和 $D^i_x(u,v)$ 是由凸起函数定义的布雷格曼差 $\Phi^i_x:\Omega_{x^i} \too \Real$。 。 。
+如前所述,我们用 \cref{prop:bregman_gradient} 和设置 $X=X_t$, $Y=u_t^i(\cdot,X_t,Z)\in \Real^\gT$,让 $D_x^i(u,v)$ 成为布莱格曼的分歧 $\Omega_{x^i}\subset \Real^\gT$,并结合 $t\in [0,1]$. %
+
+\subsubsection{混合路径}
+现在是执行的时候了。 \cref{s:building_paths_with_factorized_velocities} 用于构建实用概率路径及其相应的有条件速度。
+跟踪 \citet{gat2024discrete},我们的条件 $Z=(X_0,X_1)$ 适应任意数据组合 $(X_0,X_1)\sim \pi_{0,1}(X_0,X_1)$。 。 。
+然后,我们构建了元素化的条件路径
+\begin{equation}
+p_{t|0,1}(x|x_0,x_1) = \prod_i p^i_{t|0,1}(x^i|x_0,x_1)
+\end{equation}
+作为混合物 
+\begin{equation}\label{e:mixture_cond}
+    p^i_{t|0,1}(x^i|x_0,x_1) = \kappa_t\delta(x^i,x_1^i) + (1-\kappa_t) \delta(x^i,x_0^i),
+\end{equation}
+地点 $\kappa:[0,1]\too [0,1]$ 是一个 $C^1([0,1])$ 计时器。 请注意一辆房车 $X_t^i\sim p^i_{t|0,1}(\cdot|x_0,x_1)$ 如下
+\begin{equation}
+    X_t^i = \begin{cases}
+        x_1^i & \text{ with prob }\kappa_t \\
+        x_0^i & \text{ with prob } (1-\kappa_t)
+    \end{cases},
+\end{equation}
+即假设来源或目标状态的概率取决于时间 $t$。 。 。
+
+若为 $\kappa_0=0$ 和 $\kappa_1=1$边际 $p_{t}(x)$ 输入 \eqref{e:p_t_discrete} 满足边界限制。 我们还需要创造速度 $u_t^i(y^i,x^i|x_0,x_1)$ (单位:千美元) $p^i_{t|0,1}(x^i|x_0,x_1)$,这些解决办法是: \eqref{e:dfm_factorized_continuity}。 。 。
+我们得出这些结论如下: 
+\begin{align*}
+    \frac{\dd}{\dd t}p^i_{t|Z}(y^i|z) &\overset{\eqref{e:mixture_cond}}{=} \dot{\kappa}_t\brac{\delta(y^i,x_1^i)-\delta(y^i,x_0^i)} \\
+    &\overset{\eqref{e:mixture_cond}}{=} {\dot{\kappa}_t}\brac{\delta(y^i,x_1^i) - \frac{p^i_{t|Z}(y^i|z) - \kappa_t \delta(y^i,x_1^i)}{1-\kappa_t}  } \\
+    &\,\,\,\,= \frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - p^i_{t|Z}(y^i|z)}\\
+    &\,\,\,\,= \sum_{x^i}\frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - \delta(y^i,x^i)}p^i_{t|Z}(x^i|z),
+\end{align*}
+我们用过的地方 $z=(x_0,x_1)$ 和 $Z=(X_0,X_1)$ 可互换,以保持标记简洁。
+最后,我们发现一个有条件的速度 产生路径在 \eqref{e:mixture_cond},即:
+\begin{equation}\label{e:discrete_mixture_conditional_velocity}
+    u_t^i(y^i,x^i|x_0,x_1) = \frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - \delta(y^i,x^i)}.
+\end{equation}
+\Cref{ex:dfm_sample} 显示库中如何定义混合路径 \fmlibrary{}.
+\begin{pbox}[label={ex:dfm_sample}]{分散概率路径}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+import torch
+from flow_matching.path import MixtureDiscreteProbPath
+from flow_matching.path.path_sample import DiscretePathSample
+
+# Create a discrete probability path object
+path = MixtureDiscreteProbPath(scheduler=PolynomialConvexScheduler(n=1.0)) 
+
+# Sample the conditional path
+# batch_size = 2 for $t$, $X_0$ and $X_1$
+t = torch.tensor([0.25, 0.5])
+x_0 = torch.tensor([0, 0])
+x_1 = torch.tensor([1, 2])
+sample: DiscretePathSample = path.sample(t=t, x_0=x_0, x_1=x_1) 
+sample.x_0  # $X_0$ is [0, 0]
+sample.x_1  # $X_1$ is [1, 2]
+# $X_t$ is 
+#   [0 with probability 0.75 and 1 with probability 0.25, 
+#    0 with probability 0.5 and 2 with probability 0.5]
+sample.x_t  
+sample.t  # $t$ is [0.25, 0.5]
+\end{minted}
+\end{pbox}
+
+\pagebreak
+\paragraph{高速后参数化.} 与连续案件类似(\eg, \cref{s:velocity_param}我们可以选择参数化我们的速度 $u_t^i(y^i,x)$ 在不同的方面。 第一种方法是直接将其参数化,类似于流量的速度。 另一种方法,我们在此采用,其动机是: \highlight{混合物边速} 以下为  \eqref{e:marginal_factorized_conditional_velocities}:  
+\begin{align}\nonumber
+    u_t^i(y^i,x) &= \sum_{x_0,x_1} \frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - \delta(y^i,x^i)} p_{0,1|t}(x_0,x_1|x)\\ \label{e:mixture_marginal_path}
+    &=  \sum_{x_1^i}\frac{\dot{\kappa}_t}{1-\kappa_t} \brac{ \delta(y^i,x_1^i) -  \delta(y^i,x^i) } p^i_{1|t} (x_1^i|x), %
+\end{align}
+在第二个平等中,我们表示后人的边缘 $p_{0,1|t}$
+\begin{align}\label{e:discrete_postreior_p_1|t}
+ p_{1|t}^i(x_1^i|x) &= \sum_{x_0,x^{\bar{i}}_1}p_{0,1|t}(x_0,x_1|x) 
+ \\  \label{e:cond_E_discrete_postreior_p_1|t}
+ &= \E\brac{ \delta(x_1^i,X_1^i) \ \vert \ X_t=x }.
+\end{align}
+此推论代表边际 $u_t^i(y^i,x)$ 使用可学习的后台 $p_{1|t}^{\theta,i}(x_1^i|x)$,可理解为离散的版本 $x_1$- 预测(\cref{s:velocity_param}) (中文(简体) ).
+接下来,我们探索损失函数来学习这个后传.
+
+\paragraph{混合路径的CDFM损失}
+我们提出两个学习选择 $p_{1|t}^{\theta,i}(x_1^i|x)$,两者均以 \cref{prop:bregman_gradient}。 。 。
+首先,边缘的后卫 \eqref{e:discrete_postreior_p_1|t} 和 \eqref{e:cond_E_discrete_postreior_p_1|t} 可以通过条件匹配损失来学习
+\begin{equation}
+    \gL_{\CM}(\theta) = \E_{t,X_0,X_1,X_t} D_{X_t}\parr{ \delta(\cdot,X_1^i) , p_{1|t}^{\theta,i}(\cdot|X_t) }
+\end{equation}
+从 $\delta(\cdot,X_1^i),p_{1|t}^{\theta,i}(\cdot|X_t)$ 它们是PMF。
+因此,我们可以把布雷格曼的分歧 设置为KL潜水器 $D(p,q)=\sum_{\alpha\in \gT} p(\alpha)\log\frac{p(\alpha)}{q(\alpha)}$ 比较 PMF, 获取 
+\begin{equation}
+    \gL_{\CM}(\theta) = -\E_{t,X_0,X_1,X_t} \log p_{1|t}^{\theta,i}(X_1^i|X_t)  + \text{const}.
+\end{equation}
+
+或者,我们可能遵循 \cref{s:conditional_loss_for_factorized_discrete} 并使用 \eqref{e:cdfm_factorized} 与 $u^{\theta,i}_{t}$ 以 $p_{1|t}^{\theta,i}$。 。 。
+在这种情况下,我们可以确定布雷格曼的分歧是 \emph{通用} KL 比较一般( 不一定概率) 向量  $u,v\in \Real^m_{\geq 0}$:
+\begin{equation}\label{e:generlized_kl}
+    D(u,v) = \sum_{j} u^j \log \frac{u^j}{v^j} - \sum_j u_j + \sum_j v_j.
+\end{equation}
+对于这个选择 $D$,我们得到
+\begin{align}\label{e:generlized_kl_mixture_path}
+    D\parr{ u_t^i(\cdot,x^i|x_0,x_1) , u_t^{\theta,i}(\cdot,x)  } &= \frac{\dot{\kappa}_t}{1-\kappa_t}\brac{(\delta(x_1^i,x^i)-1)\log p_{1|t}^{\theta,i}(x_1^i|x) + \delta(x_1^i,x^i) -p_{1|t}^{\theta,i}(x^i|x)  }
+\end{align}
+用于执行损失 \eqref{e:cdfm_factorized} 打开时 $Z=(X_0,X_1)$总体KL损失 \eqref{e:generlized_kl_mixture_path} 还提供了较低约束值(ELBO)关于目标分布可能性的证据。 \citep{shaul2024flowmatchinggeneraldiscrete},
+\begin{equation}
+    -\log p_1^{\theta}(x_1) \le \E_{t, X_0, X_t\sim p_{t|0,1}}\sum_{i} D\parr{ u_t^i(\cdot,X_t^i|X_0,x_1) , u_t^{\theta,i}(\cdot,X_t)  },
+\end{equation}
+地点 $p_1^{\theta}$ 是模型及时生成的边框 $t=1$因此,除了训练外,一般的KL损失通常用于评价。
+
+
+\paragraph{取样混合路径}
+
+以后经为主的虚构 $p_{1|t}^{\theta,i}$ 导致以下采样算法。
+如所示, \cref{s:Simulating CTMC with factorized velocities} 与因子化速度合作,能够进行协调抽样 \eqref{e:sampling_factorized_per_coord}。 。 。
+根据 \eqref{e:marginal_factorized_conditional_velocities} 和 \eqref{e:mixture_marginal_path},
+\begin{align}
+    \sP(X_{t+h}^i = y^i \ \vert \ X_t=x) &= \delta(y^i,x^i) + hu^i(y^i,x) + o(h)      \\
+    &= \sum_{x_1^i} \brac{ \delta(y^i,x^i) + h\frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - \delta(y^i,x^i)} + o(h) }p^i_{1|t}(x_1^i|x).
+\end{align}
+因此,并给予 $X_t=x$,我们可以进行一个取样步骤,每个步骤进行下两个步骤。 $i\in[d]$: (一)绘图  $X_1^i \sim p_{1|t}^i(X_1^i|x)$(二) 更新 $X_{t+h}^i$ 根据欧拉的步法 \eqref{e:ctmc_euler} 速度 $\frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,X_1^i) - \delta(y^i,x^i)}$. 直观地,(二)决定是否设置 $X_{t+h}^i=X_1^i$ 或保持不变 $X_{t+h}^i = X_t^i$. 
+
+
+\paragraph{单面混合路径和概率} 
+如本文所述,通过添加一些无差分的组件来扩展取样算法的设计空间往往是有益的。 \cref{s:probability_preserving}。对于要素化路径,无差异速度 $v_t^i$ 需要满足 \eqref{e:dfm_factorized_continuity},即,   
+\begin{equation}
+    \sum_{x^i} v_t^i(y^i,x^i|z) p_{t|Z}^i(x^i|z) = 0.
+\end{equation}
+一般来说,如果在不学习额外数量的情况下找到这种保概率的速度,可能很难做到, \eg, $p_{0|t}^i$然而,一个有用的案例是,在假定 iid 源分布时,可以找到一种以封闭形式保存速度的概率。 \ie, $p(x)=\prod_i p(x^i)$ 独立组合 $\pi_{0,1}(x_0,x_1)=p(x_0)q(x_1)$。在这种情况下,边际混合物路径的形式是:
+\begin{align*}
+    p_t(x) &= \sum_{x_1} p_{t|1}(x|x_1) q(x_1), \text{ where } p_{t|1}(x|x_1)=\prod_i p_{t|1}^i(x^i|x_1), 
+\end{align*}
+地点 $p_{t|1}^i(x^i|x_1)=\brac{\kappa_t \delta(x^i,x_1^i) + (1-\kappa_t)p(x^i)}$。 。 。
+条件速度在 \eqref{e:discrete_mixture_conditional_velocity}, \ie, 
+\begin{equation}
+    u_t^i(y^i,x^i|x_1) = \frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - \delta(y^i,x^i)}
+\end{equation}
+还生成 $p_{t|1}^i(x^i|x_1)$。 。 。
+为了找到一个无偏差的速度,例如我们可以从这个速度中减去 a \emph{后时速} $\tilde{u}_t^i$ (单位:千美元) $p_{t|1}^i(y^i,x^i|x_1)$ \citep{gat2024discrete},因为它满足了科尔莫戈罗夫方程式 $p_{t|1}^i(y^i,x^i|x_1)$ 和 $-\tilde{u}_t^i$ 满足费率条件。 这种速度可以找到一种方式: \cref{e:discrete_mixture_conditional_velocity},
+\begin{equation}
+    \tilde{u}_t^i(y^i,x^i|x_1)=\frac{\dot{\kappa}_t}{\kappa_t}\brac{\delta(y^i,x^i)-p(x^i)}.
+\end{equation}
+因此,为: $p_{t|1}^i(x^i|x_1)$ 条件路径可以通过 
+\begin{equation}
+    v_t^i(y^i,x^i|x_1) = u_t^i(y^i,x^i|x_1) - \tilde{u}_t^i(y^i,x^i|x_1).
+\end{equation}
+
+根据 \cref{s:probability_preserving},如果我们添加一个无歧义字段 $v^i_t(y^i,x^i|x_1)$  到速度 $u_t^i(y^i,x^i|x_1)$,后者仍然生成相同的概率路径 $p_{t|1}^i(x^i|x_1)$因此, \cref{thm:factorized_conditional_marginals} 这意味着边际速度  $u_t^i(y^i,x)$ 定义
+\begin{align*}
+    u_t^i(y^i,x) &= \sum_{x_1} \brac{u_t^i(y^i,x^i|x_1) + c_t v_t^i(y^i,x^i|x_1)}p_{1|t}(x_1|x) \\
+    &= \sum_{x_1^i}\brac{u_t^i(y^i,x^i|x^i_1) + c_t v_t^i(y^i,x^i|x^i_1)}p_{1|t}^i(x^i|x),
+\end{align*}
+仍然生成相同的边际路径 $p_t(x)$,其中第二个平等从 $u_t^i(y^i,x^i|x_1)=u_t^i(y^i,x^i|x^i_1)$ 用于混合路径,以及类似的 $v_t^i(y^i,x^i|x^i_1)$。 。 。
+最后,并给予 $X_t=x$,泛采样算法的一个步骤包括(一)绘图 $X_1^i \sim p_{1|t}^i(X_1^i|x)$ 和(二) 采取欧拉步骤  \eqref{e:ctmc_euler} 速度 
+\begin{equation*}
+    u_t^i(y^i,x^i|x_1)=\frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,X_1^i) - \delta(y^i,x^i)} + c_t\brac{\frac{\dot{\kappa}_t}{1-\kappa_t}\brac{\delta(y^i,x_1^i) - \delta(y^i,x^i)} - \frac{\dot{\kappa}_t}{\kappa_t}\brac{\delta(y^i,x^i)-p(x^i)} },
+\end{equation*}  
+地点 $c_t>0$ 是时间依赖常数。
+
+
+类似于到~的连续流匹配示例\cref{ex:fm_standalone},我们提供一个独立执行 离散流匹配 纯 PyTorch in~\cref{ex:fm_discrete_standalone}. \Cref{ex:dfm_train} 说明如何用任意的数据组合来训练离散的流。 \fmlibrary{}. 
+
+
+\begin{pbox}[label={ex:dfm_train}]{以混合路径和任意数据耦合方式对DFM进行训练和取样。}
+\begin{minted}[linenos, breaklines, mathescape, fontsize=\footnotesize, xleftmargin=2em]{python}
+import torch
+
+from flow_matching.path import MixtureDiscreteProbPath, DiscretePathSample
+from flow_matching.path.scheduler import PolynomialConvexScheduler
+from flow_matching.loss import MixturePathGeneralizedKL
+from flow_matching.solver import MixtureDiscreteEulerSolver
+from flow_matching.utils import ModelWrapper
+
+
+model = ...  # Define a trainable velocity model
+optimizer = torch.optim.Adam(model.parameters())
+
+scheduler = PolynomialConvexScheduler(n=1.0)
+path = MixtureDiscreteProbPath(scheduler=scheduler)
+loss_fn = MixturePathGeneralizedKL(path=path)  # Generalized KL Bregman divergence
+
+for x_0, x_1 in dataloader:  # Samples from $\pi_{0,1}$ of shape [batch_size, *data_dim]
+    t = torch.rand(batch_size) * (1.0 - 1e-3)  # Randomize time $t \sim U[0,1-10^{-3}]$
+    sample: DiscretePathSample = path.sample(t=t, x_0=x_0, x_1=x_1)  # Sample the conditional path 
+    model_output = model(sample.x_t, sample.t)
+
+    loss = loss_fn(logits=model_output, x_1=sample.x_1, x_t=sample.x_t, t=sample.t) # CDFM loss
+    
+    optimizer.zero_grad()  
+    loss.backward()
+    optimizer.step()
+
+class ProbabilityDenoiser(ModelWrapper):
+    def forward(self, x: torch.Tensor, t: torch.Tensor, **extras) -> torch.Tensor:
+        logits = self.model(x, t, **extras)
+        return torch.nn.functional.softmax(logits.float(), dim=-1)
+
+# Sample $X_1$
+probability_denoiser = ProbabilityDenoiser(model=model)
+x_0 = torch.randint(size=[batch_size, *data_dim])  # Specify the initial condition
+solver = MixtureDiscreteEulerSolver(
+    model=probability_denoiser, 
+    path=path, 
+    vocabulary_size=vocabulary_size
+)
+
+step_size = 1 / 100
+x_1 = solver.sample(x_init=x_0, step_size=step_size, time_grid=torch.tensor([0.0, 1.0-1e-3]))
+\end{minted}
+\end{pbox}
+
+
+\begin{pbox}[label={ex:fm_discrete_standalone}]{独立流线匹配代码 \\ \url{flow_matching/examples/standalone_discrete_flow_matching.ipynb}}
+\inputminted{python}{assets/discrete_demo.tex}
+\vspace{0.5cm}
+\includegraphics[width=\textwidth]{assets/discrete_moons.png}
+\end{pbox}
+
+
+\pagebreak
+\section{连续时间 马尔可夫 进程模型}\label{sec:fellerflow}
+在前几节中,我们开发了一个流模型 $\mathbb{R}^d$ 和 黎曼 的多面体(见 \cref{s:flow_models} 和 \cref{s:fm_non_euclidean})和离散数据的CTMC模型(见 \cref{sec:ctmcm}) (中文(简体) ). 在本节中,我们希望将这些模型统一起来,并扩展到一个生成建模,该模型适用于(1)一般状态空间和(2)一般马尔可夫过程. 这种生成建模将使我们能够将“流匹配”原则扩展至多种生成建模,用于多种模式。 \cref{sec:generatormatching}.
+
+
+
+\subsection{常规状态空格和随机变量}
+
+\paragraph{以一般方式开展工作。} 我们的明确目标不是具体确定我们使用的方式。 因此,在本节中,请 $\gS$ 做个将军 \highlight{状态空间}。重要的例子是: $\gS=\mathbb{R}^d$ (\eg,图像,矢量), $\gS$ 离散( E)\eg,语言), $\gS$ a 黎曼语方言(\eg,几何数据)或其产品用于联合生成多种数据模式(多式联运模式). 对所有模式,我们可以定义一个度量函数(或距离函数) $d:\gS\times\gS\to\mathbb{R}_{\geq 0},(x,y)\mapsto d(x,y)$ 打开 $\gS$。例如,用于 $\gS$ 离散的,衡量标准很简单 $d(x,y)=1$ 若为 $y\neq x$ 和 $d(x,x)=0$ 向所有人开放 $x\in\gS$用于 $\gS=\mathbb{R}^d$,我们使用 $d(x,y)=\|x-y\|$我们需要有一个技术假设: $(\gS,d)$ 是一个波兰的度量空间, \ie,它是完整的(\ie,任何 Cauchy 序列汇合)和可分离(\ie,它有一个可数的密集子集。 任何对机器学习感兴趣的方式都有这种财产。
+
+\paragraph{密度超过一般状态空间。} 至今为止,在这项工作中,我们假设 概率分布 $p$ 结束 $\gS$ 以密度表示 $p:\gS\to\mathbb{R}_{\geq 0}$对于一般的状态空间,我们使用一般 \highlight{参考措施} $\nu$ 密度成为拉顿-尼科迪姆衍生物 $\frac{\dd p}{\dd \nu}$换句话说,概率可以表示为与下列因素有关的组成部分: $\nu$
+\begin{align*}
+    \sP(A) &= \int\limits_{A}p(x)\nu(\dd x)\text{ for all measurable }A\subset \gS
+\end{align*}
+对于 $\gS$ 离散, $\nu$ 确是计数的, $p(x)$ 只是概率质量函数(PMF)。 对于 $\gS=\mathbb{R}^d$, $\nu$ 是利布斯格的衡量标准, $p(x)$ 只是概率密度函数 (PDF). 以上概括为任意状态空间. 
+
+
+\paragraph{(可选)与任意分布合作.} 必须指出,并非每一种概率分布都承认参照度量的密度。 对不熟悉一般计量理论的读者来说,如果人们与具有密度的利益分布一起工作,那么,将这种可能性作为技术评论,是安全的。 $p(x)$然而,请注意,这些不仅仅是病理学例子,而且确实存在机器学习应用程序感兴趣的案例,因为这很重要: 一个简单的例子是表单的概率路径 $p_t=\delta_{(1-t)x+ty}$ 打开 $\gS=\mathbb{R}^d$ 连接两点 $x,y\in\mathbb{R}^d$ 在直线上 - 这不能用密度表示。 另一个例子是概率分布结束 $\gS=C([0,1],\mathbb{R})$, \eg在轨迹建模方面,通常在共同参照度量方面没有密度。 为了在数学上处理这类案件,我们制定了我们的一般框架。 \highlight{概率计量} $p$ 结束 $\gS$。为此,我们使用标记 $p(\dd x)$ 地点$\dd x$''是一个 \emph{符号} 表示一体化的表述 $p$ 在变量中 $x$。例如,对于一个有限度的可计量函数 $f:\gS\to\mathbb{R}$ 我们写 
+\begin{align*}
+    \mathbb{E}_{X\sim p}[f(X)] = \int f(x)p(\dd x)
+\end{align*}
+或预期值 $f$ 下级 $p$. 与以前一样,我们使用(略微滥用标记)同样的标记 $p(x)$ 以表示计量密度 $p(\dd x)$.
+
+
+
+
+
+
+\begin{table}[t]
+\centering
+\begin{adjustbox}{width= (帮助)\textwidth}
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}[lccccc] (英语).
+\toprule
+名称( N) \highlight{流} & \highlight{扩散} &
+\highlight{跳跃过程} &  \begin{tabular}{@{}c@{}}\highlight{冲突时间} \\ \highlight{马尔可夫链}
+\end{tabular}
+\\
+\toprule
+空间 $\gS$ & $\gS=\mathbb{R}^d$ &  $\gS=\mathbb{R}^d$ & $\gS$ 任意( R) $|\gS|<\infty$
+\\
+\midrule
+参数( R) \begin{tabular}{@{} @{}}
+速度场 : \\
+$u_t(x)\in\mathbb{R}^d$
+\end{tabular}
+& 
+\begin{tabular}{@{} @{}}
+扩散系数 :\\
+$\sigma_t(x)\in\mathbb{R}^{d\times d}$ (p.s.d.)
+\end{tabular}
+& 
+\begin{tabular}{@{} @{}}
+跳跃量度 $Q_t(\dd y,x)$\\
+\end{tabular} 
+& 
+\begin{tabular}{@{}c@{}}$u_t\in\mathbb{R}^{\gS \times \gS}$, $1^Tu_t=0$\\
+$u_{t}(x';x)\geq 0$ ($x'\neq x$)
+\end{tabular}
+\\
+\midrule
+\begin{tabular}{@{} @{}}
+取样 
+\end{tabular}
+& $X_{t+h} = X_{t}+hu_t(X_t)$
+& 
+\begin{tabular}{@{}c@{}}
+$X_{t+h} = X_{t}+\sqrt{h}\sigma_t(X_t)\epsilon_t$\\
+$\epsilon_t\sim\mathcal{N}(0,I)$
+\end{tabular} & \begin{tabular}{@{}c@{}}
+    $X_{t+h} = X_{t}$ 与专业。 $1-h\int Q_t(\dd y,x)$\\
+    $X_{t+h} \sim \frac{Q_t(\dd y,x)}{\int Q_t(\dd y,x)}$ 与专业。 $h\int Q_t(\dd y,x)$
+\end{tabular}
+& 
+$X_{t+h} \sim(I+h u_{t})(\cdot;X_t)$ 
+\\
+\midrule
+生成元 $\mathcal{L}_t$& $\nabla f^Tu_t$ & $\frac{1}{2}\nabla^2 f \cdot \sigma_t^2$ & 
+$\int [f(y)-f(x)]Q_t(\dd y,x)$
+& $f^Tu_t^T$
+\\
+\midrule
+\begin{tabular}{@{} @{}}
+基调 \\
+(联合)
+\end{tabular}
+&
+\begin{tabular}{@{} @{}}
+连续方程式 : \\
+$\partial_tp_t=-\divv(p_tu_t)$
+\end{tabular} 
+&
+\begin{tabular}{@{} @{}}
+福克-普朗克方程式: \\
+$\partial_tp_t=\frac{1}{2}\nabla^2\cdot(p_t\sigma^2_t)$
+\end{tabular} 
+& 
+\begin{tabular}{@{} @{}}
+跳转连续方程式 :
+$\partial_tp_t(x) =$\\
+$\int Q_t(x,y)p_t(y)-Q_t(y,x)p_t(x)\nu(\dd y)$
+\end{tabular}
+&
+\begin{tabular}{@{} @{}}
+质量保护:\\
+$
+\partial_tp_{t}
+=u_tp_t$
+\end{tabular}
+\\
+\midrule
+\begin{tabular}{@{} @{}}
+边际
+\end{tabular} & $\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[u_t(x|Z)]$ & $\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[\sigma_t^2(x|Z)]$
+&
+$\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[Q_t(y,x|Z)]$
+& $\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[u_t(y;x|Z)]$
+\\
+\midrule
+\begin{tabular}{@{} @{}}
+CGM 损失 \\
+(实例)
+\end{tabular}
+& $\|u_t(X|Z)-u_t^\theta(X)\|^2$
+& $\|\sigma_t^2(X|Z)-(\sigma_t^{\theta})^2(X)\|_{2}^2$
+& \begin{tabular}{@{}c@{}}
+$(\int Q_{t}^\theta(y;X)\nu(\dd y)$\\
+$-Q_t(y,X|Z)\log Q_{t}^\theta(y;X)\nu(\dd y))$  
+\end{tabular}
+& 
+\begin{tabular}{@{}c@{}}
+$(\sum\limits_{y\neq x}u_{t}^\theta(y;X)$\\
+$-u_t(y;X|Z)\log u_{t}^\theta(y;X))$
+\end{tabular}
+\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{\label{table:Markov_overview} CTMP生成建模的一些例子,以及如何通过生成元匹配来学习这些模型。 这份清单并非详尽无遗。 数据在 \cref{sec:fellerflow}为了传播,我们假设零漂移,因为“Flow”栏涵盖了这一点。 KFE在其联合版本中列出, \ie内核 $Q_t(y,x)$ 密度 $p_t(x)$ 关于参考措施已存在 $\nu$"p.s.d.":正半定值。}
+\end{table}
+
+
+
+
+
+\subsection{CTMP 生成建模}
+
+同样,我们的明确目标是建立一个能促进任意演化过程的模型,无论我们是否使用流式、扩散式、CTMC、组合式或其他方式。 因此,我们在这一节中界定了一个演化过程,这个过程是一般性的,但满足了建立生成建模的必要规律性假设。 对于 $t\in [0,1]$,让 $X_t\in \gS$ 成为随机变量。 我们叫 $(X_t)_{0\leq t\leq 1}$ a \highlight{连续时间 马尔可夫 进程( CTMP)} 如果符合下列条件:
+\begin{myframe}
+\begin{equation}
+   \mathbb{P}[X_{t_{n+1}}\in A|X_{t_1},X_{t_2},\dots, X_{t_n}]= \mathbb{P}[X_{t_{n+1}}\in A|X_{t_n}]
+   \quad (0\leq t_1<\dots<t_{n+1}\leq 1, A\subseteq \gS)
+\end{equation}
+\end{myframe}
+非正式地说,上述条件说这个过程没有记忆. 如果我们了解现在,了解过去不会影响我们对未来的预测。
+内 \cref{table:Markov_overview}我们概述了马尔可夫进程的重要类别。 例如,一个多面体上的流是一个具有决定性过渡的马尔可夫过程,一个扩散是一个由布朗运动驱动的过渡的马尔可夫过程,而CTMCs则是由速率决定的马尔可夫过程(我们将详细解释这一点. \cref{subsub:example_generators}) (中文(简体) ). 每个马尔可夫进程都有 \highlight{过渡内核} $(\tkernel_{t+h|t})_{0\leq t<t+h\leq 1}$ 指定每个 $x\in \gS$ 概率分布 $\tkernel_{t+h|t}(\cdot|x)$
+这样 
+\begin{align}
+\mathbb{P}[X_{t+h}\in A|X_{t}=x]=\tkernel_{t+h|t}(A|x)\quad \text{ for all }t,h\geq 0,A\subset \gS\text{ measurable}
+\end{align}
+由于马尔可夫的假设,一个马尔可夫过程由过渡内核和分配独占地决定. $X_0$。相反,任何过渡内核和初始分布都定义了马尔可夫过程。 因此,有1:1的函件。
+
+我们的下一个目标是为CTMP确定一个相应的速度场的概括. 非正式地说,这将是过渡内核在 $t$:
+\begin{equation}\label{e:taylor_informal}
+\mathcal{L}_t\defe\frac{\dd}{\dd h}\Big\vert_{h=0}\tkernel_{t+h|t}
+\end{equation}
+我们称之为第一阶派 $\mathcal{L}_t$ 联合国 \highlight{生成元} 页:1 $\tkernel_{t+h|t}$ \citep{ethier2009markov, ruschendorf2016comparison}。与衍生物类似,生成元是一阶 \emph{线性} 近似和比 $\tkernel_{t+h|t}$正如我们将看到的那样,扩散、流和其他生成建模都可以被看作是学习马尔可夫过程生成器的算法(见 \cref{table:Markov_overview}) (中文(简体) ). 这导致一般形式 \highlight{CTMP 生成建模} 给出的
+\begin{myframe}
+\begin{equation}
+    \text{\highlight{CTMP model (informal):}}\quad p_{t+h|t}(\cdot|x) \defe \delta_{x} + h \mathcal{L}_t(x) + o(h), \text{ and } 
+    X_0\sim p.\label{e:ctmp_model}
+    \end{equation}
+\end{myframe}
+然而,作为一个过渡内核 $\tkernel_{t+h|t}$ 不是一个真实的函数, 公式 \ref{e:taylor_informal} 和 \ref{e:ctmp_model} 只能是柔和的,还没有很好的界定。 因此,本节的第一个目标是提供: \emph{正式} 定义生成器和 CTMP 生成建模。
+
+\subsubsection{生成元的正式定义}
+\label{subsec:formal_definition_generator}
+第一个问题 \cref{e:taylor_informal} 通常是在函数映射到矢量空格时定义衍生物,但 $p_{t+h|t}$ 地图到分布。 但是,通过使用 \highlight{测试函数}。测试函数是“ 检测” 概率分布的一种方式。 它们作为处理分布的理论工具,仿佛它们被真实价值的函数. 具体来说,一套测试功能是一个家族 $\mathcal{T}$ 具有约束性、可计量的功能 $f:S\to\mathbb{R}$ 那个 \emph{特性} 概率分布完整, \ie,用于两个概率分布 $\mu_1,\mu_2$ 打开 $\gS$ 它坚持着 
+\begin{align}
+\label{eq:test_function_requirement}
+\mu_1=\mu_2\quad \Leftrightarrow \quad \mathbb{E}_{X\sim \mu_1}[f(X)]=\mathbb{E}_{X\sim \mu_2}[f(X)]\quad\text{for all }f\in\mathcal{T}
+\end{align}
+一般来说,一个人选择 $\mathcal{T}$ 尽可能的"好"(或正常) 例如,如果 $\gS=\mathbb{R}^d$空间 $\mathcal{T}=C_c^{\infty}(\Real^d)$ 在有紧凑支持的无限不同功能中,实现该财产。 对于 $\gS$ 离散, $\mathcal{T}=\mathbb{R}^{\gS}$ 简单由所有函数(在此情况下只是矢量)组成。 让 $X_t\sim p_t$我们定义 \highlight{边际动作} 和 \highlight{过渡行动} 作为
+\begin{align}
+\label{eq:marginal_action}
+    \action{p_t}{f} &\defe \int f(x)p_t(\dd x) = \E_{X\sim p_t}\brac{f(X)}\\ %
+    \action{\tkernel_{t+h|t}}{f}(x) &\defe\ip{\tkernel_{t+h|t}(\cdot|x),f}= \E\brac{f(X_{t+h})|X_t=x} %
+\end{align}
+其中边际动作映射每个测试函数 $f$ 切到斜线 $\ip{p_t,f}\in\mathbb{R}$,而过渡动作映射一个实际值函数 $x\mapsto f(x)$ 到另一个实际值函数 $x\mapsto \ip{\tkernel_{t+h|t},f}(x)$塔楼的地产意味着 $\ip{p_t,\ip{\tkernel_{t+h|t},f}}=\ip{p_{t+h},f}$。我们注意到,以上只是“符号”的点产品,但如果密度很大,则成为“适当的”点产品。 $p_t(x)$ 已存在, \ie, $\ip{p_t,f}=\int f(x)p_t(x)\nu(\dd x)$。 。 。
+
+将衍生物正式定义为 \cref{e:taylor_informal} 我们需要把“沉闷”的概念 强加给我们现在定义的马尔可夫进程。 让 $C_0(\gS)$ 成为连续函数的空间 $f:\gS\to\mathbb{R}$ 在无限的消失, \ie,为所有人 $\epsilon>0$ 有一个紧凑的集 $K\subset \gS$ 这样 $|f(x)|<\epsilon$ 向所有人开放 $x\in\gS\setminus K$我们使用最高标准 $\|\cdot\|_{\infty}$ 打开 $C_0(\gS)$。 CTMP 语言语言 $X_t$ 称为 \highlight{Feller 进程} 如果符合下列两个条件: \citep{feller1955second,ruschendorf2016comparison}:
+\begin{enumerate}
+    \item \highlight{强有力的连续性: }行动 $\tkernel_{t+h|t}$ 时间连续 :
+\begin{align*}
+\lim\limits_{h'\to h,t'\to t}\|\action{p_{t'+h'|t'}}{f}-\action{\tkernel_{t+h|t}}{f}\|_{\infty} =0\quad \text{ for all }h,t\geq 0, f\in C_0(\gS)
+\end{align*}
+\item \highlight{无量回向 : }行动 $\tkernel_{t+h|t}$ 保存无限消失的函数 :
+\begin{align*}
+\action{\tkernel_{t+h|t}}{f}\in C_0(\gS)\quad\text{for all }h,t\geq 0, f\in C_0(\gS)
+\end{align*}
+\end{enumerate}
+\begin{myframe}
+\begin{assumption}\label{as:feller}
+CTMP( 绿色气候方案) $(X_t)_{0\leq t\leq 1}$ 是一个 Feller 进程。
+\end{assumption}    
+\end{myframe}
+这是一个合理的假设,因为我们想使用 $X_t$ 在机器学习模型中: 我们定义生成过程分布的概率路径 $X_t$ 我们的数据通常都存在于一些有界限(契约)的集合中。
+
+现在让我们重新审视 \eqref{e:taylor_informal} 并尝试定义 $\tkernel_{t+h|t}$。从测试函数的角度出发,我们可以采用 $\action{\tkernel_{t+h|t}}{f}(x)$ 百分比 $x\in \gS$ 定义
+\begin{align}\label{e:generator}
+    \frac{\dd}{\dd h}\Big\vert_{h=0}\action{\tkernel_{t+h|t}}{f}(x)
+    &= \lim_{h\too 0} \frac{\action{\tkernel_{t+h|t}}{f}(x) - f(x)}{h} \defe [\gL_t f](x).
+\end{align}
+我们称此举为 \highlight{生成元} $\gL_t$ 并为所有人界定 $f$ (b) 上述限额一致的, \ie,在规范中 $\|\cdot\|_{\infty}$。直觉上,一个生成器被定义为: \emph{测试功能操作员}内。 \cref{table:Markov_overview},我们从中得出几个生成元的例子。 \cref{subsub:example_generators}。生成器和Feller进程之间有1:1的对应关系。 
+\citep{rogers2000diffusions, ethier2009markov, pazy2012semigroups} - 与流量和向量场之间的对应性相同(见 \cref{thm:ode_existence_and_uniqueness}) (中文(简体) ). 这以后可以让我们通过神经网络中的生成器来参数化一个Feller过程.
+
+\pagebreak
+有了这个定义, \highlight{CTMP 模型} 输入 \eqref{e:ctmp_model} 现在定义清楚的表格如下: 
+\begin{myframe}
+\begin{equation}
+\label{eq:ctmp_model_formal}
+\action{\tkernel_{t+h|t}}{f} = f + h \gL_t f + o(h)\text{ (for all }f\in\mathcal{T})\quad \text{ and } 
+    X_0\sim p
+\end{equation}
+\end{myframe}
+地点 $o(h)$ 描述错误术语 $E(h)\in C_0(\gS)$ 这样 $\lim\limits_{h\to 0}\frac{1}{h}\|E(h)\|_\infty=0$类似 \cref{def:generates} 流情况 \cref{def:generates_ctmc} 关于CTMC,我们说
+\par %
+\begin{myframe}
+\begin{equation}\label{def:generates_ctmp}
+    \mathcal{L}_t \text{ \highlight{generates} } p_t \text{ if there exists a } \tkernel_{t+h|t} \text{ satisfying \eqref{eq:ctmp_model_formal}}
+ \text{ with CTMP $X_t$ such that }X_t\sim p_t
+\end{equation}
+\end{myframe}
+换句话说,一个生成元 $\mathcal{L}_t$ 生成概率路径 $p_t$ 如果使用 (1) 初始化的 马尔可夫 进程 $p=p_0$ 和(2) 模拟 $\mathcal{L}_t$ 有边际 $p_t$.
+
+\subsubsection{CTMP模型实例}
+\label{subsub:example_generators}
+我们通过几个例子来说明如何计算马尔可夫过程的生成器。 本节的结果概述于 \cref{table:Markov_overview}.
+
+\paragraph{流转.} 让 $\gS=\mathbb{R}^d$ 和 $u:[0,1]\times \mathbb{R}^d\to \mathbb{R}^d, (t,x)\mapsto u_t(x)$ 成为定义流量的依时间而定的速度场 $\psi_t$ (见 \cref{s:flow_models}) (中文(简体) ). 让 $\mathcal{T}=C_{c}^\infty(\mathbb{R}^d)$ 在紧凑的支持下,成为无限不同和光滑的函数的空间。 然后我们就可以计算生成元通过
+\begin{align}
+    [\gL_t f](x) 
+    &=\lim_{h\too 0} \frac{\E\brac{f(X_{t+h})|X_t=x}-f(x)}{h}\\
+    &\overset{(i)}{=}\lim_{h\too 0} \frac{\E\brac{f(X_t+hu_t(X_t)+o(h))|X_t=x}-f(x)}{h}\\
+    &\overset{(ii)}{=}\lim_{h\too 0} \frac{\E\brac{f(X_t)+h\nabla f(X_t)^Tu_t(X_t)+o(h)|X_t=x}-f(x)}{h}\\
+    &= \lim_{h\too 0} \frac{f(x)+h\nabla f(x)^T u_t(x) + o(h)-f(x)}{h}\\
+    \label{eq:generator_flow}\\
+    &= \nabla f(x)^T u_t(x),
+\end{align}
+(一) 来源于流的欧拉近似值和(二) 来源于泰勒的第一顺序近似值 $f$ 环绕 $X_t$因此, \highlight{流量生成器} 由
+\begin{myframe}
+\begin{equation}
+\label{eq:flow_generator}
+  \mathcal{L}_t f(x) =\nabla f(x)^T u_t(x).
+\end{equation}
+\end{myframe}
+
+\paragraph{散经.} 让 $\gS=\mathbb{R}^d$ 和 $\sigma_t:[0,1]\times \mathbb{R}^d\to \mathbb{R}^{d\times d}, (t,x)\mapsto \sigma_t(x)$  成为基于时间的函数映射对称正半定值矩阵 $\sigma_t$ 以连续的方式。 具有扩散系数的传播过程 $\sigma_t$ 通过 SDE 定义 $dX_t=\sigma_t(X_t)dW_t$ 维纳进程 $W_t$ \citep{oksendal2003stochastic}通过无限取样程序可以大致了解这一过程: 
+\begin{align}
+    X_{t+h} = X_{t} + \sqrt{h }\sigma_t(X_t)\epsilon_t,\quad \epsilon_t\sim\mathcal{N}(0,I)
+\end{align}
+再来一次 $\mathcal{T}=C_{c}^\infty(\mathbb{R}^d)$然后我们就可以计算生成元通过
+\begin{align}
+    [\gL_t f](x) &=\lim_{h\too 0} \frac{\E\brac{f(X_{t} + \sqrt{h} \sigma_t(X_t)\epsilon_t+o(h))|X_t=x}-f(x)}{h}\\
+    &\overset{(i)}{=}\lim_{h\too 0} \frac{\mathbb{E}_{\epsilon_t}[f(x)+\nabla f(x)^T\sqrt{h}\sigma_t(x)\epsilon_t+\frac{1}{2}h[\sigma_t(x)\epsilon_t]^T\nabla^2f(x)[\sigma_t(x)\epsilon_t]+o(h)-f(x)]}{h}\\
+    &=\lim_{h\too 0} \frac{\nabla f(x)^T\sqrt{h}\sigma_t(x)\mathbb{E}_{\epsilon_t}[\epsilon_t]+\mathbb{E}_{\epsilon_t}[\frac{1}{2}h[\sigma_t(x)\epsilon_t]^T\nabla^2f(x)[\sigma_t(x)\epsilon_t]]}{h}\\
+    &=\frac{1}{2}\mathbb{E}_{\epsilon_t}[\epsilon_t^T[\sigma_t(x)]^T\nabla^2f(x)[\sigma_t(x)]\epsilon_t]]\\
+    &\overset{(ii)}{=}\frac{1}{2}\text{tr}\left(\sigma_t(x)^T\nabla^2f(x)\sigma_t(x)\right)\\
+    &\overset{(iii)}{=}\frac{1}{2}\text{tr}(\sigma_t(x)\sigma_t(x)^T\nabla^2f(x))\\
+    &\overset{(iv)}{=}\frac{1}{2}\sigma_t^2(x)\cdot \nabla^2f(x)
+\end{align}
+在(一)中,我们使用第二顺序泰勒近似(第二顺序),因为 $\mathbb{E}[\|\sqrt{h}\epsilon_t\|^2]\propto h$(二) 身份 $\text{tr}(A)=\mathbb{E}_{\epsilon_t}[\epsilon_t^TA\epsilon_t]$ (单位:千美元) $A\in\mathbb{R}^{d\times d}$,在(三)跟踪的循环属性中,在(四)对称性中, $\sigma_t$此外,我们使用 $A\cdot B\defe\text{tr}(A^TB)$ 以表示矩阵内产物 $A,B\in\mathbb{R}^{d\times d}$因此, \highlight{扩散生成器} 由
+\begin{myframe}
+\begin{equation}
+\label{eq:diffusion_generator}
+  \mathcal{L}_t f(x) =\frac{1}{2}\sigma_t^2(x)\cdot \nabla^2f(x).
+\end{equation}
+\end{myframe}
+
+
+\paragraph{跳起来} 下一个,让 $\gS$ 我们考虑一下 \highlight{跳跃过程}。跳动过程由时间依赖的内核定义 $Q_t(\dd y,x)$, \ie,每张 $0\leq t \leq 1$ 和每个 $x\in \gS$, $Q_t(\dd y,x)$ 是一个积极的衡量标准 $S\setminus\{x\}$。跳跃过程的构想是,分配给 $S\setminus\{x\}$
+\begin{align}
+    \lambda_t(x) = \int Q_t(\dd y,x)
+\end{align}
+给 \highlight{跳转强度}, \ie跳跃的无限可能性 此外,如果 $\lambda_t(x)>0$,我们可以指定一个 \highlight{跳转分布} 通过正常化 $Q_t$ 到概率内核
+\begin{align}
+\label{eq:jump_kernel_decomposition}
+    J_t(\dd y,x) = \frac{Q_t(\dd y,x)}{\lambda_t(x)}.
+\end{align}
+跳跃过程可通过无限取样程序大致如下:
+\begin{align}
+    X_{t+h} = 
+\begin{cases}
+        X_t & \text{with probability }1-h\lambda_t(X_t)+o(h) \\
+        \sim J_t(\dd y,X_t) & \text{with probability }h\lambda_t(X_t)+o(h)
+\end{cases}
+\end{align}
+关于跳跃过程的严格处理,请参见例如: \citep{davis1984piecewise}。然后由
+\begin{align}
+\mathcal{L}_tf(x)&=\lim\limits_{h\to 0}\frac{\mathbb{E}[f(X_{t+h})-f(X_t)|X_t=x]}{h}\\
+&=\lim\limits_{h\to 0}\frac{\mathbb{E}[f(X_{t+h})-f(X_t)|X_t=x,\text{Jump in }[t,t+h)]\mathbb{P}[\text{Jump in }[t,t+h)|X_t=x]}{h}\\
+&+\lim\limits_{h\to 0}\underbrace{\frac{\mathbb{E}[f(X_{t+h})-f(X_t)|X_t=x,\text{No jump in }[t,t+h)]\mathbb{P}[\text{No jump in }[t,t+h)|X_t=x]}{h}}_{=0}\\
+&=\lim\limits_{h\to 0}\frac{\mathbb{E}_{Y\sim J_t(\dd y,x)}\left[f(Y)-f(x)\right]h\lambda_t(x)}{h}\\
+&=\mathbb{E}_{Y\sim J_t(\dd y,x)}\left[f(Y)-f(x)\right]\lambda_t(x)\\
+&=\int (f(y)-f(x))Q_t(\dd y,x)
+\end{align}
+我们在哪里使用,如果 $X_t$ 不跳进 $[t,t+h]$,则 $X_{t+h}=X_t$因此, \highlight{跳转生成器} 由
+\begin{myframe}
+\begin{equation}
+\label{eq:jump_generator}
+  \mathcal{L}_t f(x) =\int (f(y)-f(x))Q_t(\dd y,x)=\lambda_t(x)\mathbb{E}_{Y\sim J_t(\dd y,x)}[f(Y)-f(x)].
+\end{equation}
+\end{myframe}
+
+\paragraph{连续时间马尔可夫链(CTMC).} 让我们考虑一个连续的马尔可夫链 $X_t$ 在离散空间上 $\gS$ 与 $|\gS|<\infty$。事实上,这只是一个带有特定参数化的离散状态空间上的跳跃过程。 要看到这个,请考虑一个离散状态空间上的香草跳内核 $\gS$ 矩阵给出 $Q_t\in \mathbb{R}^{\gS\times \gS}_{\geq 0}$ 并使用 \cref{eq:jump_generator},生成器由 
+\begin{align}
+\label{eq:generator_discrete_jump}
+    \mathcal{L}_t f(x)&=\sum\limits_{y\in \gS}[f(y)-f(x)]Q_t(y,x)=\sum\limits_{y\neq x}[f(y)-f(x)]Q_t(y,x)\quad \text{for all }x\in\gS, f\in\mathbb{R}^{\gS}
+\end{align}
+\ie,该值为: $Q_t(x,x)$ 无关紧要,而且没有定论。 因此,一项自然惯例是,通过费率对离散状态空间上的跳跃内核进行重新测量:  
+\begin{align*}
+    u_t(y,x)=\begin{cases} Q_t(y,x) & \text{ if }y\neq x\\
+    -\sum\limits_{z\neq x}Q_t(z;x) & \text{ if }y=x
+\end{cases}
+\end{align*}
+有了这个,我们就能收回利息 $u_t(y,x)$ 从 \cref{sec:ctmcm} 满足利率条件的 \ref{e:rate_conds} 通过建筑。 因此,这表明离散空间上的跳跃模型与CTMC模型(CTMC模型)相吻合.\cref{sec:ctmcm}) (中文(简体) ). 应用到 \cref{eq:generator_discrete_jump}我们理解 \highlight{CTMC 生成元} 由
+\begin{myframe}
+\begin{equation}
+\label{eq:ctmc_generator}
+  \mathcal{L}_t f(x) =\sum\limits_{y\in \gS}f(y)u_t(y,x)=f^Tu_t
+\end{equation}
+\end{myframe}
+我们考虑的地方 $f=(f(x))_{x\in \gS}$ 作为列向量和 $u_t\in\mathbb{R}^{\gS \times \gS}$ 作为矩阵。 因此,生成器功能只是左侧的矢量乘法.
+
+\paragraph{流经多面体。} 接下来,我们考虑黎曼语的流体 $\gS=\gM$ 作为 \cref{s:fm_non_euclidean}流 $\psi:[0,1]\times \gM\too\gM$ 通过向量场定义 $u:[0,1]\times \mathcal{M}\to T\mathcal{M}$ 通过 ODE 输入 \eqref{e:flow}。 。 。
+让我们表示从时过境迁 $s$ 改为: $t$ 通过 $\psi_{t|s}(x)=\psi_t(\psi_s^{-1}(x))$ (如: \eqref{e:flow_is_markov}) (中文(简体) ). 接下来
+用于平滑函数 $f:\mathcal{M}\to\mathbb{R}$ 我们有这个 \highlight{黎曼 流体发生器} 通过
+\begin{myframe}
+\begin{align}
+\label{eq:generator_manifold_flows}
+    \mathcal{L}_tf(x) = \lim\limits_{h\to 0}\frac{f(\psi_{t+h|t}(x))-f(x)}{h}=\ip{\nabla f(x), \frac{\dd}{\dd  h}\Big\vert_{h=0}\psi_{t+h|t}(x)}_{g}=\ip{\nabla f(x), u_t(x)}_{g}
+\end{align}
+\end{myframe}
+地点 $\ip{\cdot,\cdot}_{g}$ 描述定义 黎曼 度量衡的点产品 $g$ 和 $\nabla f$ 描述 $f$ 关于 $g$事实上,生成器与 \emph{谎言衍生工具} 函数 \citep{jost2008riemannian},是微分几何学中的一个基本概念.
+
+\subsection{概率路径和科尔莫戈罗夫方程} 
+
+
+用于对流匹配 $\gS=\mathbb{R}^d$,连续方程(见 \ref{e:continuity})是中心数学方程,它使我们能够构造生成理想概率路径的速率场(见 \cref{ss:continuity_equation}) (中文(简体) ). 在本节中,我们得出一个相应的、更一般的CTMP方程。 让 $X_t$ 成为带有生成器的 CTMP $\gL_t$ 让 $X_t\sim p_t$然后我们知道:
+\begin{align*}
+    \frac{\dd}{\dd t}\action{p_t}{f}
+    &=\frac{\dd}{\dd h}\Big\vert_{h=0}\action{p_{t+h}}{f}
+        =\frac{\dd}{\dd h}\Big\vert_{h=0}\action{p_t}{\action{\tkernel_{t+h|t}}{f}}
+    =\action{p_t}{\frac{\dd}{\dd h}\Big\vert_{h=0}\action{\tkernel_{t+h|t}}{f}}
+= \action{p_t}{\gL_t f}
+\end{align*}
+我们用它 $\action{p_t}{\cdot}$ 操作是线性互换衍生物,通过塔的属性 $\action{p_{t}}{\action{\tkernel_{t+h|t}}{ f}}=\action{p_{t+h}}{f}$。这表明,给定了一个生成器 $\gL_t$ 马尔可夫进程 $X_t$ 我们可以恢复其边缘概率 通过它们的无限变化, \ie我们到达 \highlight{科尔莫戈罗夫前进方程( KFE)}
+
+\begin{myframe}
+\begin{equation}
+\label{eq:weak_kfe}
+\frac{\dd}{\dd t}\action{p_t}{f}= \action{p_t}{\gL_t f}\text{ for all }f\in\mathcal{T}
+\end{equation}
+\end{myframe}
+KFE 的版本在 \cref{eq:weak_kfe} 确定测试功能预期的演变 $f$。如果使用没有密度的概率分布,则有必要这样做。 如果存在密度,可以使用更熟悉的KFE版本,直接规定概率密度的变化. 我们介绍一下 \highlight{联合生成器} $\gL_t^*$的概率密度 $p_t(x)$ 关于参考措施 $\nu$,即: $\gL_t^*p_t(x)$ (隐含的)由身份定义
+\begin{align}\label{e:adjoint}
+\int p_t(x)\mathcal{L}_tf(x)\nu(\dd x)&=\int \mathcal{L}_t^*p_t(x)f(x)\nu(\dd x)
+ \quad &&\forall f\in \gT
+\end{align}
+此外,我们需要假设 $p_t$ 可以在 $t$现在, \eqref{e:adjoint} 适用于KFE \eqref{eq:weak_kfe} 我们得到
+\begin{align}
+\int \frac{\dd}{\dd t} p_t(x) f(x)\nu(\dd x)&=\frac{\dd}{\dd t} \int p_t(x)f(x)\nu(\dd x)\\
+&=\frac{\dd}{\dd t}\action{p_t}{f}\\
+&=\action{p_t}{\mathcal{L}_tf}\\
+&=\int p_t(x)\mathcal{L}_tf(x)\nu(\dd x)\\
+&=\int \mathcal{L}_t^*p_t(x)f(x)\nu(\dd x)
+\end{align}
+由于这对所有测试功能都有影响 $f$,我们可以最后使用 \cref{eq:test_function_requirement} 这相当于 \highlight{联合KFE}
+
+\begin{myframe}
+\begin{equation}\label{e:adjoint_kfe}
+    \frac{\dd}{\dd t} p_t(x) = \gL_t^* p_t(x)\text{ 
+ for all }x\in \gS %
+\end{equation}
+\end{myframe}
+正如我们将从以下例子中得出的,联合KFE概括了许多用于开发遗传模型的著名方程式,如连续性方程式或福克-普朗克方程式 \citep{song2021sde, lipman2022flow} (见 \cref{table:Markov_overview}) (中文(简体) ). 无论何时出现概率密度,我们都会使用结合的 KFE - 避免使用测试功能,直接使用概率密度。 我们总结我们的调查结果如下:
+\begin{myframe}
+    \begin{theorem}[一般保护]\label{thm:general_mass_conservation}
+    让 $\mathcal{L}_t$ 作为生成器 $(X_t)_{0\leq t\leq 1}$非正式地说,下列条件相当于:
+    \begin{enumerate}
+        \item $p_t,\mathcal{L}_t$ 满足KFE \eqref{eq:weak_kfe}.
+        \item $\frac{\dd p_t}{\dd \nu}(x),\mathcal{L}_t$ 满足 KFE 关联 \eqref{e:adjoint_kfe}.
+        \item $\mathcal{L}_t$ 生成 $p_t$ 在方程式意义上 \eqref{def:generates_ctmp}.
+    \end{enumerate}
+    在形式上,(1)和(2)在任何情况下均相当于 $\frac{\dd p_t}{\dd \nu}$ 已存在,且在 $t$此外,(3)意味着(1)对任意的国家空间。 规则性假设薄弱,确保(1)意味着(3)(见 \cref{appendix:regularity_assumptions_list} 名单。 在这项工作中,我们假设, \ie, \textbf{我们假设(3)意味着(1)}.
+    \end{theorem}
+\end{myframe}
+据我们所知, 抽象的一般状态空间没有已知的结果, \cref{thm:general_mass_conservation} 条件(3)意味着(1)。 这就是为什么我们只是假设它在这里。 机器学习研究员认为,这一假设适用于任何感兴趣的国家空间,因此不应引起任何关注(见A/CN.9/WG.III/WP.18)。 \cref{appendix:regularity_assumptions_list}). 
+
+\pagebreak
+\subsubsection{KFEs 的例子}
+\label{ss:kfe_examples}
+
+\paragraph{(原始内容存档于2018-03-21). Adjoint KFE for Flows.} 准备 $\gS=\mathbb{R}^d$ 假设 $p_t$ 具有密度 $p_t(x)$ 与利布斯格措施有关,该措施的界限和持续差异。 然后我们就可以计算联合生成元 $\mathcal{L}_t^*$ 通过
+\begin{align}
+\action{p_t}{\mathcal{L}_t f}
+=&\mathbb{E}_{x\sim p_t}[\mathcal{L}_t f(x)]\\
+=&\int \mathcal{L}_t f(x) p_t(x)\dd x\\
+\overset{(i)}{=}&\int \nabla f(x)^T u_t(x) p_t(x)\dd x\\
+\overset{(ii)}{=}&\int f(x) \underbrace{[-\divv(p_tu_t)(x)]}_{=:\mathcal{L}_t^*p_t(x)}\dd x\\
+=&\int f(x) \gL_t^*p_t(x)\dd x
+\end{align}
+(一) 遵循 \cref{eq:generator_flow} 和(二)按部分合并。 上述推论表明,联合生成元由下列来源提供: $\gL_t^*p_t=-\divv(p_tu_t)(x)$ (因为它符合下列条件: \cref{e:adjoint}) (中文(简体) ). 使用联合KFE,我们回收 \highlight{连续性方程式} (见 \cref{e:continuity})
+\begin{myframe}
+\begin{equation}
+\frac{\dd}{\dd t} p_t(x) = -\divv(p_t u_t) (x),
+\end{equation}
+\end{myframe}
+我们广泛研究的方程式 \cref{ss:flows_and_velocities}.
+
+\paragraph{联合传播。 }开始吧 $\gS=\mathbb{R}^d$  假设 $p_t$ 具有密度 $p_t(x)$ 与利布斯格措施有关,该措施的界限和持续差异。 我们可以计算联合生成元 $\mathcal{L}_t^*$ 通过
+\begin{align}
+\action{p_t}{\mathcal{L}_t f}
+=&\mathbb{E}_{x\sim p_t}[\mathcal{L}_t f(x)]\\
+=&\int \mathcal{L}_t f(x) p_t(x)\dd x\\
+\overset{(i)}{=}&\frac{1}{2}\int \sigma_t^2(x)\cdot\nabla^2f(x) p_t(x)\dd x\\
+\overset{(ii)}{=}&\int f(x)\underbrace{\frac{1}{2}\nabla^2\cdot(p_t\sigma_t^2)(x)}_{=:\mathcal{L}_t^*p_t(x)}\dd x\\
+=&\int f(x)\mathcal{L}_t^*p_t(x)\dd x
+\end{align}
+改为(一) \cref{eq:diffusion_generator} 和(二) 其后按部分两次适用合并。 上述推论表明,联合生成元由下列来源提供: $\gL_t^*p_t=\frac{1}{2}\nabla^2\cdot(p_t\sigma_t^2)(x)$ (因为它符合下列条件: \cref{e:adjoint}) (中文(简体) ). {\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}KFE联合公司 {\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}然后找回了知名的 {\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}那就叫KFE \highlight{福克-普朗克方程}
+\begin{myframe}
+\begin{equation}\label{e:fokker_planck}
+\frac{\dd}{\dd t} p_t(x) =\frac{1}{2}\nabla^2\cdot(p_t\sigma_t^2)(x)
+\end{equation}
+\end{myframe}
+
+\paragraph{跳伞时的KFE联手} 我们假设 $p_t$ 具有密度 $p_t(x)$ 与利布斯格措施有关,该措施的界限和持续差异。 假设跳跃措施 $Q_t(\dd y,x)$ 通过内核给出 $Q_t:\gS\times \gS\to\mathbb{R}_{\geq 0}, (y,x)\mapsto Q_t(y,x)$ 这样 
+\begin{align}
+    \int f(y)Q_t(\dd y,x) = \int f(y) Q_t(y,x)\nu(\dd y)\text{ for all integrable }f:\gS\to\mathbb{R}.
+\end{align}
+然后,我们可以得出联合生成器如下:
+\begin{align}
+    \action{p_t}{\mathcal{L}_tf}(x) =&\int \int (f(y)-f(x))Q_t(y,x)\nu(\dd y)p_t(x)\nu(\dd x)\\
+    =&\int \int f(y)Q_t(y,x)p_t(x)\nu(\dd y)\nu(\dd x)-\int \int f(x)Q_t(y,x)p_t(x)\nu(\dd y)\nu(\dd x)\\
+\overset{(i)}{=}&\int \int f(x)Q_t(x,y)p_t(y)\nu(\dd y)\nu(\dd x)-\int \int f(x)Q_t(y,x)p_t(x)\nu(\dd y)\nu(\dd x)\\
+=&\int f(x)\underbrace{\left[\int Q_t(x,y)p_t(y)-Q_t(y,x)p_t(x)\nu(\dd y)\right]}_{=:\mathcal{L}_t^*p_t}\nu(\dd x)\\
+=&\int f(x)\mathcal{L}_t^*p_t(x)\nu(\dd x)
+\end{align}
+何处 $(i)$ 我们只是交换变量 $x$ 和 $y$. 上述推论表明: $\mathcal{L}_t^*$ 符合下列条件: \cref{e:adjoint} 并确实描述了跳跃的连带生成器。 有了这个,联合KFE变成了 \highlight{跳转连续性方程式}:
+
+\begin{myframe}
+\begin{equation}
+\label{eq:jump_continuity}
+    \frac{\dd}{\dd t} p_t(x)=\int \brac{Q_t(x,y)p_t(y)-Q_t(y,x)p_t(x)}\nu(\dd y)=\int \lambda_t(y)J_t(x,y)p_t(y)\nu(\dd y)-\lambda_t(x)p_t(x)
+\end{equation}
+\end{myframe}
+我们用分解 $Q_t(y,x)=\lambda_t(x)J_t(y,x)$ 进入跳跃强度 $\lambda_t$ 和跳转分布 $J_t$ (见 \cref{eq:jump_kernel_decomposition}).
+
+\paragraph{CTMC的KFE联合公司。} 对于 $\gS$ 离散和生成器 $f^Tu_t$ 作为 \cref{eq:ctmc_generator}我们知道
+\begin{align*}
+\action{p_t}{\mathcal{L}_tf}
+=\int p_t(x)\mathcal{L}_tf(x)\nu(\dd x)
+&=\sum\limits_{x\in \gS}p_t(x)\sum\limits_{y\in \gS}u_t(y,x)f(y)\\
+&=\sum\limits_{y\in \gS}\underbrace{[\sum\limits_{x\in \gS}p_t(x)u_t(y,x)]}_{=:\mathcal{L}_t^*p_t(x)}f(y)\\
+&=\int \mathcal{L}_t^*p_t(y)f(y)\nu(\dd y)
+\end{align*}
+地点 $\nu$ 这里只是表示计数量。 因此,联合体是KFE 简单由 
+
+\begin{myframe}
+\begin{equation}
+   \frac{\dd}{\dd t} p_t(x) = \sum\limits_{y\in \gS}u_t(x,y)p_t(y)
+\end{equation}
+\end{myframe}
+这可以回收CTMC的KFE,来源于 \cref{e:kolmogorov} (与 $x$ 和 $y$ 切换到与本节的衍生内容保持一致。 
+
+\pagebreak
+\subsection{普遍代表性定理}
+生成元可以让我们描述马尔可夫可能的流程的空间。 具体地说,以下结果使我们能够不仅描述一种广泛的CTMP生成建模,而且描述设计空间。 \emph{彻底} (单位:千美元) $\gS=\mathbb{R}^d$ 或 $\gS$ 离散的 。
+\begin{theorem}[生成元的普遍特性] 
+\label{theorem:representation} 在差强人意的假设下,一个Feller工艺的产生者 $X_t$ ($0\leq t\leq 1$形式如下:
+\begin{enumerate}
+\vspace{-0.5em}
+\item \textbf{区分 $|\gS|<\infty$:} 生成器由速率转换矩阵给出 $u_t$ 而马尔可夫过程对应的是连续时间马尔可夫链(CTMC). 
+\vspace{-0.5em}
+\item \textbf{欧洲空间  $\gS=\mathbb{R}^d$:} 生成器的表示是: \cref{table:Markov_overview}, \ie,
+\begin{align}
+\label{eq:universal_representation}
+    \mathcal{L}_tf(x) = \underbrace{\vphantom{\frac{1}{2}}\nabla f(x)^T u_t(x)}_{\text{flow}}+\underbrace{\frac{1}{2}\nabla^2 f(x) \cdot \sigma^2_t(x)}_{\text{diffusion}}+\underbrace{\int \brac{f(y)-f(x)}Q_t(\dd y,x)}_{\text{jump}}
+\end{align}
+地点 $u:[0,1]\times\Real^d\too\Real^d$ 是一个速度场, $\sigma:[0,1]\times\Real^d\too S^{++}_d$ 扩散系数($S^{++}_d$ 表示正半定值矩阵),并且 $Q_t(dy;x)$ 跳跃措施; $\nabla^2 f(x)$ 描述赫西安人 $f$ 和 $\nabla^2 f(x) \cdot \sigma^2_t(x)$ 描述弗罗贝尼乌斯内产物.
+\end{enumerate}
+\end{theorem}
+校对:Soup \citep{courrege1965forme, von1965fast} 可见于 \citep{holderrieth2024gm}.
+
+
+\newpage
+\section{生成元匹配}\label{sec:generatormatching}
+在本节中,我们描述 \emph{生成元匹配} (GM) (韩语). \citep{holderrieth2024gm},用于(1)任意数据模式和(2)一般马尔可夫过程的生成建模框架. 全球机制统一了近年来开发的绝大多数生成建模,包括扩散模型、“分散扩散”模型以及前几节描述的FM变体。 为了引进GM,我们界定了CTMP的生成建模。 \cref{sec:fellerflow} 通过一个 \emph{生成元} 一个马尔可夫进程。 GM描述一种可缩放的算法来训练生成元——给出方法的名称. 除了提供统一的框架外,全球机制还产生了各种新的模式,使我们能够结合不同类别的模式,并能够建立任意模式的模式,包括跨多个数据模式的模式。
+
+\subsection{数据和组合}
+和以前一样 我们的目标是转移样本 $X_0\sim p$ 从分配 $p$ 切换到样本 $X_1\sim q$ 从目标分布 $q$时, $X_0,X_1\in\gS$ 是两辆RV,每辆在状态空间中取值 $\gS$。 。 。
+来源和目标样本可通过独立组合方式进行关联 $(X_0,X_1)\sim p\otimes q$ (产品分布),或通过一般的PMF耦合而关联 $\pi_{0,1}$, \ie中, $\gS\times\gS$ 边际 $\pi_{0}=p$ 和 $\pi_{1}=q$。 。 。
+之前唯一的区别是 $\gS$ 是一个一般状态空间,并且 $p,q$ 可能是任意的概率度量。
+
+\subsection{一般概率路径}
+
+全球机制配方的下一步是,像以前一样,规定一个概率路径 $p_t$ 内插 $p$ 和 $q$。 。 。
+跟踪~\cref{s:general_conditioning_and_main_theorem}我们使用 \highlight{条件概率路径} $p_{t|Z}(\dd x|z)$, \ie,一组取决于潜伏状态的时间变化概率测量 $z\in\gZ$。考虑到分布 $p_{Z}$ 结束 $\gZ$,我们认为相应的 \highlight{边际概率路径} $p_t(\dd x)$ 通过分级抽样程序界定:
+\begin{align*}
+Z\sim p_{Z}, X_t\sim p_{t|Z}(\dd x|z) \quad \Rightarrow \quad X_t\sim p_t(\dd x)
+\end{align*}
+\ie我们从 $p_t$ 通过第一次取样 $Z$ 从 $p_{Z}$ 然后取样 $X_t$ 从 $p_{t|Z}(\dd x|z)$。和以前一样,边际概率路径是为满足边界限制而构建的 $p_0=p$ 和 $p_1=q$。 。 。
+
+我们已经看到两个共同的建筑 $\gZ = \gS$ 和 $p_{Z}=q$:第一,附带条件的流量 $\gS=\mathbb{R}^d$ (用于连续FM; \cref{s:fm_continuous})通过
+\begin{align}
+Z\sim q, X_0\sim p, X_t=\sigma_t X_0+\alpha_t Z\quad \Rightarrow \quad X_t\sim p_t(\dd x)
+\end{align}
+地点 $\alpha_t,\sigma_t\in \mathbb{R}_{\geq 0}$ 可满足的功能 $\alpha_0=\sigma_1=0$ 和 $\alpha_1=\sigma_0=1$第二,针对任意性 $\gS$,我们可以将离散FM中使用的混合物用于离散状态空间(\cref{e:mixture_cond}):
+\begin{align}
+\label{eq:general_definition_mixture}
+Z\sim q, X_0\sim p, X_t \sim \begin{cases}
+        Z & \text{with prob } \kappa_t\\
+        X_0 & \text{with prob } (1-\kappa_t)
+    \end{cases}\quad \Rightarrow \quad X_t\sim p_t(\dd x)
+\end{align}
+地点 $\kappa_t\in \mathbb{R}_{\geq 0}$ 是符合下列条件的一种不同的函数: $\kappa_0=0$ 和 $\kappa_1=1$ 和 $0\leq \kappa_t\leq 1$。人们可以很容易地看到,线性条件和混合概率路径会插入 $p$ 和 $q$, \ie, $p_0=p$ 和 $p_1=q$.
+
+\subsection{通过神经网络参数化生成器}
+鉴于一个概率路径 $p_t$我们的目标是构建一个由生成器指定的 CTMP 模型 $\mathcal{L}_t$ 生成此概率路径( 见 \cref{def:generates_ctmp}) (中文(简体) ). 为了培养神经网络,我们首先需要 解释如何参数化一个生成元 $\mathcal{L}_t$ 有神经网络 $\mathcal{L}_t^\theta$ 有参数 $\theta$我们将在本节中这样做。
+
+
+
+让 $\gT$ 也是测试功能的家族(参见 \cref{subsec:formal_definition_generator}). A \highlight{线性参数化} 页:1 $\mathcal{L}_t$ 定义如下: $x\in\gS$ 有 (1) 一个对流闭合的集合 $\Omega_{x}\subset V_{x}$ 这是矢量空间的子集 $V_{x}$ 内产物 $\ip{\cdot,\cdot}_{x}$ 和 (2) 线性运算符 $\mathcal{K}:\mathcal{T}\to C(\gS;V_x)$ 以便每个被判定的生成者, $\mathcal{L}_t$ 可写入为 
+\begin{myframe}
+\begin{equation}
+\label{eq:linear_parameterization}
+\mathcal{L}_tf(x)=\ip{\mathcal{K}f(x),F_t(x)}_{x}
+\end{equation}
+\end{myframe}
+函数 $F_t$ 这样 $F_t(x)\in\Omega_{x}$ 百分比 $x\in\gS$关键是,操作员 $\mathcal{K}$ 无法依赖 $\mathcal{L}_t$, \ie,仅限 $F_t$ 必须要学会。 这导致
+
+\begin{myframe}
+\begin{equation}
+\label{def:generator_neural_network_parameterization}
+\text{\highlight{Parameterized generator}: }
+\mathcal{L}_t^\theta f(x)=\ip{\mathcal{K}f(x),F_t^\theta(x)}_{x}\text{ with neural network }F_t^\theta\text{ and parameters }\theta,
+\end{equation}
+\end{myframe} 
+再说一遍 $F_t^\theta$ 映射元素 $x\in\gS$ 改为: $F_t^\theta(x)\in\Omega_{x}$我们列举了几个例子,使这一定义更加具体。
+
+\paragraph{流的线性参数化.} 让 $\gS=\mathbb{R}^d$ 和 $\Omega_{x}=\mathbb{R}^d=V_{x}$让我们来考虑所有的流量, \ie,则由(见 \cref{eq:generator_flow}):
+\begin{align}
+    \mathcal{L}_tf=\nabla f^Tu_t,\quad u_t:\mathbb{R}^d\to\mathbb{R}^d.
+\end{align}
+设置 $\mathcal{K}f=\nabla f$ 和 $F_t=u_t$ 我们恢复形状 \cref{eq:linear_parameterization}。这给出了流体发生器通过其矢量场的自然线性参数化。
+
+\paragraph{扩散的线性参数化.} 让 $\gS=\mathbb{R}^d$ 和 $\Omega_{x}=S_d^{++}\subset \mathbb{R}^{d\times d}=V_{x}$时, $S_d^{++}$ 表示所有正半定值矩阵的集合。 然后,一个扩散发生器由(请参看) \cref{eq:diffusion_generator}):
+\begin{align}
+\label{e:linear_parameterization_diffusion}
+    \mathcal{L}_tf=\nabla^2 f\cdot \sigma_t^2,\quad \sigma_t:\mathbb{R}^d\to S_d^{++}
+\end{align}
+设置 $\mathcal{K}f=\nabla^2 f$ 和 $F_t=\sigma_t^2$ 我们恢复形状 \cref{eq:linear_parameterization}。这给出了扩散生成器的自然线性参数化。
+
+\paragraph{跳跃的线性参数化.} 让 $\Omega_{x}=\{a:\gS\setminus\{x\}\to \mathbb{R}_{\geq 0}\, |\,  a\text{ integrable}\}\subset L^2(\gS\setminus\{x\})=V_{x}$ 带有点产品 $\ip{a,b}_{x}=\int\limits_{\gS\setminus\{x\}}a(x)b(x)\nu(dx)$,然后跳动生成器由(参见 \cref{eq:jump_generator}): 
+\begin{align}
+\label{e:linear_parameterization_jump}
+    \mathcal{L}_tf(x)=\int [f(y)-f(x)] Q_t(y,x)\nu(\dd y)
+=\ip{\mathcal{K}f(x),Q_t(\cdot;x)}_{x}
+\end{align}
+我们所处之处 $\mathcal{K}f(x)$ 作为函数 $y\mapsto f(y)-f(x)$设置 $F_t=Q_t$ 我们恢复形状 \cref{eq:linear_parameterization} - 提供跳跃生成元的线性参数化。 我们注意到,以上仅用跳动内核参数化跳动 $Q_t(y,x)$,并不一定包括所有跳跃措施。
+
+\paragraph{CTMCs的线性参数化.}让 $\gS$ 离散且 $u_t\in \mathbb{R}^{\gS \times \gS}$ 成为连续时间马尔可夫链的速率矩阵. 关于离散FM(见 \cref{eq:dfm_omega_x}),我们定义
+\begin{equation}
+    \Omega_x = \set{ v\in \Real^{\gS} \ \Bigg\vert \  v(y)\geq 0 \ \forall  y\ne x, \text{ and } v(x)=-\sum_{y\ne x} v(y) } \subset V_{x}=\Real^\gS.
+\end{equation}
+然后,通过 \cref{eq:ctmc_generator},生成器用于 $f\in \mathbb{R}^{\gS}$ 由
+\begin{align}
+\mathcal{L}_tf(x)=f^Tu_t(\cdot,x)=\ip{f,u_t(\cdot,x)}_{x}
+\end{align}
+地点 $V_{x}=\mathbb{R}^{S}$ 和 $\mathcal{K}f=f$ 和 $\ip{\cdot,\cdot}_{x}$ 是标准的 Euclidean 点产品。 有了这个,我们恢复了形状 \cref{eq:linear_parameterization}因此,这通过CTMC的费率给出了CTMC的自然线性参数化。 $u_t$.
+
+\paragraph{数位流的线性参数化.} 让 $\gS=\gM$ 做个瑞曼人的人 就像 \cref{s:fm_non_euclidean}让我们考虑一下黎曼语的多面体流 以 \cref{eq:generator_manifold_flows},生成器由
+\begin{align}
+\label{eq:linear_param_generator_manifold}
+\mathcal{L}_tf(x)=\ip{\nabla f(x), u_t(x)}_{g}
+\end{align}
+与 $u_t$ 是一个基于时间的平滑向量场 $u_t :[0,1]\times \gM\too T\gM$,以及 $u_t(x)\in T_x\gM$ 向所有人开放 $x\in\gM$设置 $\Omega_{x}=V_{x}=T_x\gM$ 和 $\mathcal{K}=\nabla f$ 梯度运算符,我们会恢复 \cref{eq:linear_parameterization}因此,这给出了黎曼流生成元的自然线性参数化.
+
+\subsection{边际和有条件的生成元}
+在这一节中,我们展示了如何找到边际概率路径的生成器. 食谱如下: 我们可以找到有条件概率路径的生成器 $p_{t|Z}(\dd x|z)$并用它们来为边缘路径构造生成元。 具体地说,让我们假设: $z\in \gZ$ 我们找到了一个(有条件的)生成元 $\gL^z$ 生成 $p_{t|Z}(\dd x|z)$, \ie,通过 \cref{thm:general_mass_conservation} 这相当于KFE(\cref{eq:weak_kfe}):
+\begin{align}
+\frac{\dd}{\dd t} \action{p_{t|Z}(\cdot|z)}{f} = \action{p_{t|Z}(\cdot|z)}{\gL_t^z f}\quad \text{ for all }f\in\mathcal{T}.
+\end{align}
+此外,让我们假设我们发现了线性参数化(见 \cref{eq:linear_parameterization}如下: 
+\begin{align}
+\label{eq:cond_linear_parameterization}
+    \mathcal{L}_t^z f(x) = 
+\ip{\mathcal{K}f(x),F_t(x|z)}_{x}\quad z\in \gZ
+\end{align}
+用于职能 $F_t(x|z)\in \Omega_{x}\subset V_{x}$例如, $F_t(x|z)$ 可以在连续FM中成为有条件的速度场(参见 \cref{sec:Deriving generating velocity fields})或以离散FM表示的有条件费率(见 \cref{e:u_t_discrete}) (中文(简体) ). 这使得我们能找到生成边际路径的生成器的公式:
+\begin{myframe}
+\begin{theorem}[一般边缘化诡计]
+\label{thm:marginal_generator}
+边际概率路径 $(p_t)_{0\leq t \leq 1}$ 由 马尔可夫 进程生成 $X_t$ 带有生成器
+\begin{align}
+\label{eq:marginal_generator_equation}
+\mathcal{L}_tf(x) &=\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[\mathcal{L}_t^Zf(x)]
+\end{align}
+地点 $p_{Z|t}(\dd z|x)$ 是后发( E)\ie,有条件分配 $z$ 给定  $x$) (中文(简体) ). 生成元 $\mathcal{L}_t$ 有线性参数化
+\begin{align}
+\label{eq:marginal_generator_equation_linear_parameterization}
+F_t(x)=\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[F_t(x|Z)].
+\end{align}
+\end{theorem}    
+\end{myframe}
+以上定理给了我们训练目标: $\mathcal{L}_t$ 输入 \cref{eq:marginal_generator_equation} 有神经网络 在前几章中看到的边缘化伎俩(例如:\cref{thm:fm_main}, \cref{thm:rfm_main}, \cref{thm:dfm_main})是这个定理的特殊案例. 我们在这里给出一个证明,然后展示一些小说即时报道的例子. 
+\begin{proof} 
+为了证明 $\mathcal{L}_t$ 生成 $p_t$我们需要展示 \cref{thm:general_mass_conservation} KFE已经实现。 让 $\tkernel_{t+h|t}(\cdot|x,z)$ 成为 $\mathcal{L}_t^z$。然后:
+\begin{align*}
+  \frac{\dd}{\dd t}\action{p_t}{f}&=
+  \lim\limits_{h\to 0}\frac{1}{h}\left(\action{p_{t+h}}{f}-\action{p_t}{f}\right)\\
+  &=\lim\limits_{h\to 0}\frac{1}{h}(\mathbb{E}_{Z\sim p_{Z}, X'\sim p_{t+h|Z}(\cdot|Z)}(f(X'))-\mathbb{E}_{Z\sim p_{Z}, X\sim p_{t|Z}(\cdot|z)}(f(X)))\\
+  &=\lim\limits_{h\to 0}\frac{1}{h}(\mathbb{E}_{Z\sim p_{Z}, X\sim p_{t|Z}(\cdot|Z), X'\sim \tkernel_{t+h|t}(\cdot|X,Z)}(f(X'))-\mathbb{E}_{Z\sim p_{Z}, X\sim p_{t|Z}(\cdot|z)}(f(X)))\\
+  &=\lim\limits_{h\to 0}\frac{1}{h}(\mathbb{E}_{Z\sim p_{Z}, X\sim p_{t|Z}(\cdot|Z), X'\sim \tkernel_{t+h|t}(\cdot|X,Z)}(f(X')-f(X)))\\
+&=\lim\limits_{h\to 0}\frac{1}{h}\mathbb{E}_{X\sim p_t}\left(\mathbb{E}_{Z\sim p_{t|Z}(\cdot|X)}\left(\left(\mathbb{E}(_{X'\sim \tkernel_{t+h|t}(\cdot|X,Z)}(f(X'))-f(X)\right)\right)\right)\\
+&=\mathbb{E}_{X\sim p_t}\left(\mathbb{E}_{Z\sim p_{Z|t}(\cdot|X)}\left(\lim\limits_{h\to 0}\frac{1}{h}\left(\mathbb{E}_{X'\sim \tkernel_{t+h|t}(\cdot|X,Z)}(f(X'))-f(X)\right)\right)\right)\\
+  &=\mathbb{E}_{X\sim p_t}(\underbrace{\mathbb{E}_{Z\sim p_{Z|t}(\cdot|X)}(\mathcal{L}_t^zf(X))}_{=:\mathcal{L}_tf(X)})\\
+  &=\action{p_t}{\mathcal{L}_tf}
+\end{align*}
+证明: $F_t$ 接下来
+\begin{align*}
+\mathbb{E}_{Z\sim p_{Z|t}(\cdot|X)}(\mathcal{L}_t^zf(x))
+\overset{\eqref{eq:cond_linear_parameterization}}{=}\mathbb{E}_{Z\sim p_{Z|t}(\cdot|X)}(\ip{\mathcal{K}f(x),F_t(x|z)}_{x})=&\ip{\mathcal{K}f(x),\mathbb{E}_{Z\sim p_{Z|t}(\cdot|X)}(F_t(x|z))}_{x}\\
+=&\ip{\mathcal{K}f(x),F_t(x)}_{x}
+\end{align*}
+我们用点产品的线性 与预期值交换 这说明 $F_t$ 是线性参数化(参见 \cref{eq:linear_parameterization}边际生成器。
+\end{proof}
+
+\paragraph{例子 - 跳跃.} 让 $\gS$ 任意和 $Q_t(y,x|z)$  是一个有条件的跳动内核 $\gS$ (单位:千美元) $y,x\in \gS, z\in\gZ$ 生成条件概率路径 $p_{t|Z}(\dd x|z)$。使用跳跃内核的线性参数化(参见 \cref{e:linear_parameterization_jump}),我们得到这一点 \highlight{边际跳转内核}
+\begin{align*}
+Q_t(y,x)=\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[Q_t(y,x|z)].
+\end{align*}
+生成边际概率 $p_t(\dd x)$.
+
+\paragraph{示例 - 边际扩散系数.} 让 $\gS=\R^d$ 和 $\sigma_t^2(x|z)$ 生成条件概率路径的扩散系数 $p_{t|Z}(\dd x|z)$。使用扩散系数的线性参数化(见 \cref{e:linear_parameterization_diffusion}),我们得到这一点 \highlight{边际扩散系数}
+\begin{align*}
+\sigma_t^2(x)=\mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[\sigma_t^2(x|Z)]
+\end{align*} 
+生成边际概率路径 $p_t(\dd x)$.
+
+
+
+
+
+
+\subsection{生成元匹配损失}
+我们的下一个目标是制定学习CTMP模式的训练目标。 让我们假设我们有一个神经网络 $F_t^\theta$ 这给了我们一个生成参数化 $\mathcal{L}_t^\theta$ 作为 \cref{def:generator_neural_network_parameterization}。从 \cref{thm:marginal_generator},我们的目标是大致 真正的边缘线性参数化 $F_t$ 给出的 \cref{eq:marginal_generator_equation_linear_parameterization}。 。 。
+
+像以前一样,让我们假设,对于每一个 $x\in\gS$ 我们有一个布雷格曼分歧 $D_{x}:\Omega_{x}\times\Omega_{x}\to\mathbb{R}$ 通过
+\begin{align}
+\label{eq:general_bregman_divergences}
+    D_{x}(a,b)=\Phi_{x}(a) - [\Phi_{x}(b) +\ip{a-b, \nabla \Phi_{x}(b)}],\quad a,b\in \Omega_x
+\end{align}
+用于严格对流函数 $\Phi_{x}:\Omega_{x}\to\R$ (见 \cref{fig:bregman}) (中文(简体) ). 那个 \highlight{生成元匹配损失} 用于训练 CTMP 模型的
+\begin{equation}\label{e:gm_loss}
+    \gL_{\GM}(\theta) = \E_{t,X_t\sim p_t} D_{X_t}(F_t(X_t), F_t^\theta(X_t)),
+\end{equation}
+(单位:千美元) $t\sim U[0,1]$不幸的是,上述训练目标难以实现,因为我们不了解边际生成元 $\mathcal{L}_t$ 而不是参数化 $F_t$ 我们只知道其中的法度。 \cref{eq:marginal_generator_equation_linear_parameterization}) (中文(简体) ). 因此,我们介绍 \highlight{有条件的生成元匹配损失} 作为可拉动的替代品,其形式为: 
+\begin{equation}\label{e:cgm_loss}
+   \gL_{\CGM}(\theta) = \E_{t,Z, X_t\sim p_{t|Z}} D_{X_t}(F_t(X_t|Z), F_t^\theta(X_t)).
+\end{equation}
+这个目标是可拉动的,因为我们可以得出 $F_t(x|z)$ 分析在许多情况下(见 \cref{subsec:find_cond_generators}) (中文(简体) ). 正如下一个定理所显示的 两个损失  \eqref{e:gm_loss} 和 \eqref{e:cgm_loss} 两者提供相同的学习梯度。
+
+\begin{myframe}
+\begin{theorem}\label{thm:cgm}
+匹配损失的生成元和有条件的匹配损失的生成元的梯度吻合:
+\begin{equation}
+        \nabla_\theta \gL_{\GM}(\theta) = \nabla_\theta \gL_{\CGM}(\theta).
+    \end{equation}
+    特别是,有条件的生成元匹配损失的最小化是边缘生成元的线性参数化(\cref{eq:marginal_generator_equation_linear_parameterization}):
+    \begin{equation}
+        F_t^\theta(x) = \mathbb{E}_{Z\sim p_{Z|t}(\cdot|x)}[F_t(x|Z)].
+    \end{equation}
+此外,为了持有这些财产, $D_{x}$ 必须 \highlight{必然} 成为布莱格曼的分歧
+\end{theorem}
+\end{myframe}
+以上定理概括 \cref{thm:cfm}, \cref{thm:rcfm},以及 \cref{thm:cdfm}  由前几节衍生为一般CTMP模型. 它让我们可以轻松地训练 CTMP 模型参数 通过神经网络 $F_t^\theta$ 以可扩展的方式,通过最小化有条件的生成元匹配损失。 此外,它还普遍体现了损失功能的空间特征。 证明: \cref{thm:cgm} 与证明 \cref{thm:cfm} 与 $u_t$ 替换为 $F_t$. 为了证明 $D$ 作为布雷格曼分歧,我们提到 \citep{holderrieth2024gm}.
+
+\paragraph{实例 - 训练传播系数。} 我们如何说明 \cref{thm:cgm} 允许我们训练 SDE 的传播系数。 让 $\gS=\R^d$ 和 $\sigma_t^2(x|z)$ 生成条件概率路径的扩散系数 $p_{t|Z}(\dd x|z)$我们可以在神经网络中参数化扩散系数 $(\sigma_t^2)^\theta(x)\in\mathbb{R}^{d\times d}$。然后,有条件的生成元匹配损失成为
+\begin{align*}
+\gL_{\CGM}(\theta) = \E_{t,Z, X_t\sim p_{t|Z}} \|\sigma_t^2(X_t|Z)- (\sigma_t^2)^\theta(X_t)\|^2
+\end{align*} 
+其中我们使用平均方形错误作为Bregman的差值(许多其他选项是可能的)。 内 \citep{holderrieth2024gm},以这种方式训练模型的例子。
+
+\subsection{找到有条件的生成器作为 KFE 的解决方案}
+\label{subsec:find_cond_generators}
+与有条件的生成元匹配损失(见 \cref{thm:cgm}我们需要找到有条件的生成器 $\mathcal{L}_t^z$ 解决 KFE
+\begin{align}
+\label{eq:weak_conditional_kfe}
+\frac{\dd}{\dd t} \action{p_{t|Z}(\cdot|z)}{f} = \action{p_{t|Z}(\cdot|z)}{\gL_t^z f}\quad \text{ for all }f\in\mathcal{T},z\in\gZ.
+\end{align}
+若为 $p_{t|Z}(\dd x|z)$ 承认密度 $p_{t|Z}(x|z)$ 关于 $\nu$。在这种情况下,我们可以同等地解决KFE 
+\begin{align}
+\label{eq:adjoint_conditional_kfe}
+\frac{\dd}{\dd t}  p_{t|Z}(x|z) = [(\mathcal{L}_t^z)^*p_{t|Z}(\cdot|z)](x)\quad \text{ for all }x\in\gS, z\in\gZ.
+\end{align}
+总的来说, \cref{eq:weak_conditional_kfe} 和 \cref{eq:adjoint_conditional_kfe} 以分析方式解决问题的方程式是具有挑战性的,对于任意生成者,没有一般的公式来解决. 因此,我们以两个例子说明如何做到这一点。
+
+我们在这里用跳跃模型来说明, 这些都是为任意的状态空间工作。 如所述 \cref{subsub:example_generators},它们由跳动量度来指定 $Q_t$ 可分解为
+\begin{align}
+    Q_t(\dd y,x) = \lambda_t(x)J_t(\dd y,x)\quad \text{for all }x\in\gS\\
+    \label{eq:lambda_constraint}
+    \lambda_t(x)\geq 0 \quad \text{ for all }x\in\gS\\
+\label{eq:J_t_constaint}
+    \int J_t(\dd y,x) = 1 \quad \text{ for all }x\in\gS
+\end{align}
+地点 $\lambda_t(x)$ 描述跳跃强度和 $J_t$ 描述指定跳跃分布的概率内核。 注意我们不再依赖 $z\in \gZ$ 简化标记(我们保留它是为了 $p_{t|Z}(\dd x|z)$ 以避免与边缘概率路径混淆。
+
+\paragraph{对流混合物的跳跃模型。} 让我们考虑由下列各方提供的混合物概率路径: \cref{e:mixture_cond}):
+\begin{align}
+\label{eq:mixture_path_example}
+    p_{t|Z}(\dd x|z)=\kappa_t\delta_{z}(\dd x)+(1-\kappa_t)p(\dd x),\quad z\in\gS.
+\end{align}
+使用生成器的形式进行跳转过程(参见 \cref{eq:jump_generator}),KFE变为:
+\begin{align}
+\label{eq:jump_kfe_mixture}
+\frac{\dd}{\dd t} \action{p_{t|Z}(\dd x|z)}{f} &= \mathbb{E}_{X\sim p_{t|Z}(\cdot|z)}\lambda_t(X)\mathbb{E}_{Y\sim J_t(\dd y,x)}[f(Y)-f(X)]\quad\text{for all }f\in\gT,x\in\gS
+\end{align}
+(单位:千美元) $\lambda_t,J_t$ 满足《公约》规定的制约因素 \cref{eq:lambda_constraint} 和 \cref{eq:J_t_constaint}我们声称这满足于跳跃模型 
+\begin{align*}
+Q_t(\dd y,x)=\lambda_t(x)J_t(\dd y,x),\quad\lambda_t(x) = \frac{\dot{\kappa}_t}{1-\kappa_t},\quad J_t(\dd y,x)=\delta_{z}(\dd y)
+\end{align*}
+\ie,跳动强度由 $\lambda_t$ 一旦我们决定跳下去 我们就跳到 $z\in\gS$。为了显示这一点,我们显示上述跳跃过程满足了KFE. 我们可以得出:
+\begin{align*}
+\mathbb{E}_{X\sim p_{t|Z}(\cdot|z)}\brac{\lambda_t(X)\mathbb{E}_{Y\sim J_t(\cdot,X)}[f(Y)-f(X)]}
+&=\frac{\dot{\kappa}_t}{1-\kappa_t}\mathbb{E}_{X\sim p_{t|Z}(\cdot|z)}[f(z)-f(X)]\\
+&=\frac{\dot{\kappa}_t}{1-\kappa_t}[f(z)-\mathbb{E}_{X\sim p_{t|Z}(\cdot|z)}[f(X)]]\\
+&=\frac{\dot{\kappa}_t}{1-\kappa_t}[f(z)-[\kappa_tf(z) + (1-\kappa_t)\mathbb{E}_{X\sim p}f(X)]\\
+&=\dot{\kappa}_tf(z)-\dot{\kappa}_t\mathbb{E}_{X\sim p}f(X)\\
+&=\frac{\dd}{\dd t}\left[\kappa_tf(z)+(1-\kappa_t)\mathbb{E}_{x\sim p}[f(x)]\right]\\
+&=\frac{\dd}{\dd t}\mathbb{E}_{X\sim p_{t|Z}(\cdot|z)}[f(X)]\\
+&=\frac{\dd}{\dd t}\action{p_{t|Z}(\cdot|z)}{f}.
+\end{align*}
+因此,我们看到这一过程实现了跳跃KFE(\cref{eq:jump_kfe_mixture}) (中文(简体) ). 因此,我们建立了跳跃模式。 我们已看到一个特别的例子,说明该模型用于建立独立的国家空间。 \cref{e:discrete_mixture_conditional_velocity}在这里,我们已经表明,人们也可以为欧氏空间建造类似的跳跃模型 $\mathbb{R}^d$比如说。
+
+\paragraph{有密度的任意路径跳跃模型 。}让我们假设,我们有一个概率 $p_{t|Z}(\dd x|z)$ 承认密度 $p_{t|Z}(x|z)$ 关于参考措施 $\nu$ 打开 $\gS$ 而这一点在 $t$ (注意混合物路径在 \cref{eq:mixture_path_example} 无法完成这一点 $\gS=\mathbb{R}^d$) (中文(简体) ). 还有,我们只能跳内核 $J_t(y,x)$ 这承认了密度。 由此,联合KFE成为跳跃连续方程式(\cref{eq:jump_continuity}):
+\begin{align}
+    \frac{\dd}{\dd  t}p_{t|Z}(x|z)=\int \lambda_t(y)J_t(x,y)p_{t|Z}(y|z)dy-p_{t|Z}(x|z)\lambda_t(x)\\
+    \Leftrightarrow \quad p_{t|Z}(x|z)\brac{\frac{\dd}{\dd  t}\log p_{t|Z}(x|z)+\lambda_t(x)}=\int \lambda_t(y)J_t(x,y)p_{t|Z}(y|z)dy
+\end{align}
+制作 $J_t(x,y)=J_t(x)$ (“目标状态独立”) $\partial_t=\frac{\dd}{\dd t}$,我们得到这相当于:
+\begin{align}
+    p_{t|Z}(x|z)\brac{\partial_t\log p_{t|Z}(x|z)+\lambda_t(x)}&=J_t(x)\int \lambda_t(y)p_{t|Z}(y|z)\nu(dy)\\
+   \Leftrightarrow \quad \frac{p_{t|Z}(x|z)\brac{\partial_t \log p_{t|Z}(x|z)+\lambda_t(x)}}{\int \lambda_t(y)p_{t|Z}(y|z)\nu(dy)}&=J_t(x)
+\end{align}
+为了定义一个有效的跳跃过程,我们需要 $\lambda_t, J_t$ 满足 $\lambda_t(x)\geq 0$, $J_t(x)\geq 0$因此,我们得到:
+\begin{align}
+    \lambda_t(x) \geq& 0, \ J_t(x)\geq 0\quad 
+    \Leftrightarrow \quad \lambda_t(x)\geq \brac{-\partial_t\log p_t(x|z)}_{+}
+\end{align}
+地点 $[x]_{+}=\max(x,0)$ 描述ReLU操作. 此外,我们需要 $J_t$ 定义有效的跳转分布, \ie,集成到 $1$。这可被视为有:
+\begin{align*}
+    1 &= \int J_t(x) dx \\
+    \Leftrightarrow \quad \int \lambda_t(x)p_{t|Z}(x|z)\nu(\dd x) &= \int p_{t|Z}(x|z)\brac{\partial_t\log p_{t|Z}(x|z)+\lambda_t(x)}\nu(\dd x)\\
+    \Leftrightarrow \quad 0 &= \int \partial_t p_{t|Z}(x|z)\nu(dx)\\
+    \Leftrightarrow \quad 0 &= \partial_t \int  p_{t|Z}(x|z)\nu(dx)\\
+        \Leftrightarrow \quad 0 &= 0
+\end{align*}
+\ie, $J_t$ 实际整合到 $1$选择最低限度 $\lambda_t(x)$我们通过
+\begin{align*}
+    \lambda_t(x) &= \brac{-\partial_t \log p_{t|Z}(x|z)}_{+}, \\
+    J_t(x)&= \frac{p_{t|Z}(x|z)[\partial_t\log p_{t|Z}(x|z)]_{+}}{\int p_{t|Z}(y|z)[\partial_t \log p_{t|Z}(y|z)]_{+}\nu(\dd y)}
+    =\frac{[\partial_t  p_{t|Z}(x|z)]_{+}}{\int[\partial_t p_{t|Z}(y|z)]_{+}\nu(\dd y)}
+\end{align*}
+是跳跃连续性方程的解决方案,因此生成条件概率路径 $p_{t|Z}(x|z)$. 一开始,似乎不满意的是,跳跃分布独立于位置. 然而,如果我们把这个模型扩展到多个维度,跳跃分布将依赖于位置,并导致强大的一代模型 \citep{holderrieth2024gm}.
+
+\subsection{组合模式}
+\label{subsec:gm_combining_models}
+本节中,我们解释全球机制如何允许我们结合同一状态空间的生成建模。 $\gS$ 在不同的方面。 基本原理很简单:生成器是线性运算符和 KFE $\partial_t\action{p_t}{f}= \action{p_t}{\mathcal{L}_t f}$ 是一个线性方程- 所以基本上,我们可以结合这个方程的解决方案, 就像我们做的矩阵方程在线性代数中。 具体来说,让我们 $\mathcal{L}_t,\mathcal{L}_t'$ 成为两个解决 KFE 概率路径的 马尔可夫 进程的两个生成器 $p_t$。然后为 $\alpha^1_t,\alpha^2_t\in \mathbb{R}$ 与 $\alpha^1_t+\alpha^2_t=1$ 它认为:
+\begin{align}
+&\action{p_t}{(\alpha^1_t\mathcal{L}_t+\alpha^2_t\mathcal{L}_t')f}\\
+&= \alpha^1_t \action{p_t}{\mathcal{L}_tf}+\alpha^2_t\action{p_t}{\mathcal{L}_t'f} \\
+&= \alpha^1_t\partial_t\action{p_t}{f} + \alpha^2_t\partial_t\action{p_t}{f} \\
+&= (\alpha^1_t+\alpha^2_t)\partial_t\action{p_t}{f}\\
+&=\partial_t\action{p_t}{f},
+\end{align}
+\ie, $\alpha_t^1\mathcal{L}_t+\alpha^2_t\mathcal{L}_t'$ 也是KFE的解决方案 一个小但重要的细节是 $\alpha_t^{1},\alpha_t^2$ 阳性或阴性,以及 $\mathcal{L}_t,\mathcal{L}_t'$ 对应于前向或后向时间中的马尔可夫进程。 这导致了以下结果:
+\begin{myframe}
+\begin{proposition}[组合模式] 
+\label{prop:markov_superposition}
+让 $p_t$ 成为边际概率路径,然后由以下生成器解析 KFE for $p_t$ 并因此定义一个生成建模 $p_t$ 作为边际 :
+\begin{enumerate}
+\item \highlight{马尔可夫叠位 : } $\alpha_t^1\mathcal{L}_t+\alpha^2_t\mathcal{L}_t'$时, $\mathcal{L}_t,\mathcal{L}_t'$ 用于解析 KFE 的两台 马尔可夫 进程生成器 $p_t$,以及 $\alpha_t^{1},\alpha_t^{2}\geq 0$ 满足 $\alpha^1_t+\alpha^2_t=1$.
+\item \highlight{无差异组件 :} $\mathcal{L}_t+\beta_t\mathcal{L}_t^{\divv}$时, $\mathcal{L}_t^{\divv}$ 是这样的生成器 $\action{p_t}{\mathcal{L}_t^{\divv}f}=0$ 向所有人开放 $f\in \gT$,以及 $\beta_t\geq 0$我们称之为 $\mathcal{L}_t^{\divv}$ \highlight{无差异}. \vspace{-0.3em}
+\item \highlight{博士级校正者 : }$\alpha^1_t\mathcal{L}_t+\alpha^2_t\bar{\mathcal{L}}_t$时, $\mathcal{L}_t$ 是解析 KFE 的生成器 $p_t$ 时间和 $\bar{\mathcal{L}}_t$ 是在后期解决 KFE 的生成器,并且  $\alpha_t^{1},\alpha_t^{2}\geq 0$ 与 $\alpha^1_t-\alpha^2_t=1$. 
+\end{enumerate}
+\end{proposition}
+\end{myframe}
+我们例举马尔可夫的叠加和无歧义的组件来说明 \cref{prop:markov_superposition}。一个预测-校正器方案的力量实例可见于 \citep{gat2024discrete}.
+
+\paragraph{马尔可夫超位例子 - 结合跳跃和流.} 马尔可夫叠位可以用于结合不同类的生成建模. 这些网络可以是2个单独训练的网络,也可以在一个网络中同时训练两个全球机制模式。 \citep{holderrieth2024gm}我们通过将跳跃模型和流模型结合到 $\gS=\mathbb{R}^d$让我们假设,我们有两个模型,其中每个模型产生概率路径 $p_t$: (1)流体模型 $u_t$ 和 (2) 具有跳跃强度的跳跃模型 $\lambda_t$ 跳转分布 $J_t$。通过 \cref{prop:markov_superposition},用于 $\alpha_t^1,\alpha_t^2\geq 0$ 与 $\alpha_t^1+\alpha_t^2=1$,它认为以下生成器定义了有效的GM模型生成 $p_t$:
+\begin{align*}
+    \mathcal{L}_tf(x) &= \alpha_t^1 \mathcal{L}_t^{\text{jump}}f(x)+\alpha_t^2\mathcal{L}_t^{\text{flow}}f(x)\\
+&=(\alpha_t^1\lambda_t(x))\mathbb{E}_{Y\sim J_t(\cdot,x)}[f(Y)-f(x)]+ \nabla f^T(x)(\alpha_t^2u_t(x))
+\end{align*}
+我们用过的地方 \cref{eq:flow_generator} 和 \cref{eq:jump_generator}。事实上,上述生成器描述的是 \highlight{分件决定的 马尔可夫 进程},一个综合ODE和跳跃模型 \citep{davis1984piecewise}。如上方方程式所示,我们必须以 $\alpha_t^1$ 和向量场 $\alpha_t^2$我们可以通过下列取样程序从所产生的全球机制模型中取样:
+\begin{align*}
+    X_0 \sim p_0&=p\\
+    X_{t+h} &= \begin{cases}
+        \sim J_t(\dd y,X_t) & \text{ with probability }h\alpha_t^1\lambda_t(X_t)\\
+        X_{t} + h \alpha_t^2 u_t(X_t) & \text{ with probability }1-h\alpha_t^1\lambda_t(X_t)
+    \end{cases} 
+\end{align*}
+内 \citep{holderrieth2024gm},给出了几个马尔可夫跳跃和流的叠加例子,并显示可以导致性能的改进.
+
+\paragraph{无差异示例——MCMC算法.}为了找到无差分的组件,人们可以使用现有的马尔可夫-Chain Monte-Carlo(MCMC)算法——所有这些算法都描述了一种一般的食谱来找到无差分的组件. 我们以两个著名的例子来说明这一点。 让我们假设,我们得到了一条一般的概率路径 $p_t$ 密度 $p_t(x)$。然后用于生成器 $\mathcal{L}_t^{\divv}$  等同其联合地图 $p_t$ 改为零 :
+\begin{align}
+\label{eq:divfree_condition}
+\action{p_t}{\mathcal{L}_t^{\divv}f}=0\text{ for all }f\in\gT \quad \Leftrightarrow \quad [\mathcal{L}_t^{\divv}]^*p_t(x)=0\text{ for all }x\in \gS
+\end{align}
+首先,让我们考虑一下 $\gS=\mathbb{R}^d$. \highlight{朗格文动态} 对应具有速度场的 SDE $\frac{1}{2}\beta_t^2\nabla\log p_t(x)$ 和传播系数 $\beta_t$, \ie,通过
+\begin{align}
+\label{eq:langevin_generator}
+dX_t &=\frac{1}{2}\beta_t^2\nabla\log p_t(x)dt + \beta_t dW_t
+\end{align}
+此 SDE 的联合生成器由 
+\begin{align*}
+[\mathcal{L}_t^{\divv}]^*p_t \overset{(i)}{=}& -\divv(p_t\frac{1}{2}\beta_t^2\nabla\log p_t)(x)+\frac{1}{2}\beta_t^2\Delta p_t(x)\\
+    \overset{(ii)}{=}&-\frac{1}{2}\divv(\beta_t^2\nabla p_t)(x)+\frac{1}{2}\beta_t^2\Delta p_t(x)\\
+    \overset{(iii)}{=}&-\frac{1}{2}\beta_t^2\Delta p_t(x)+\frac{1}{2}\beta_t^2\Delta p_t(x)=0
+\end{align*}
+(一) 以流形式和扩散形式在下列情况下共同持有: \cref{ss:kfe_examples},(二) 由于 $\nabla \log p_t = \nabla p_t/p_t$,和(三) 身份持有 $\divv\nabla =\Delta$上述情况表明,Langevin动力学的生成者实现了 \cref{eq:divfree_condition} 并因此在意义上没有分歧 \cref{prop:markov_superposition}这一事实广泛应用于统计物理学和马尔可夫链 蒙特卡洛  \citep{roberts1996exponential}. \Cref{prop:markov_superposition} 表明我们可以增加这些动态 任意的 $\beta_t\geq 0$ 任何遗传模型。 内 \cref{s:relation_to_diffusion_models},我们用这个来得出 扩散模型的随机抽样。
+
+第二,让 $\gS$ 又成为一般的状态空间。 那个 \highlight{大都会- 哈斯廷斯} 算法 \citep{hastings1970monte} 描述带有跳动内核的跳动进程的构造 $Q_t(y,x)$ 满足 \highlight{详细余额条件}:
+\begin{align*}
+ Q_t(y,x)p_t(x) &= Q_t(x,y)p_t(y)\quad \text{ for all }x,y\in\gS \\
+ \Rightarrow \quad [\mathcal{L}_t^{\text{div}}]^*p_t(x) \overset{(i)}{=}& \int Q_t(y,x)p_t(x) -Q_t(x,y)p_t(y) = 0
+\end{align*}
+在(一)我们使用 \cref{eq:jump_continuity}显示 \cref{eq:divfree_condition} 已实现 $Q_t$ 是无偏差的。 \Cref{prop:markov_superposition} 显示人们可以任意在任何GM模式中按照概率路径添加这样的大都会策略 $p_t$.
+
+
+
+
+\pagebreak
+\subsection{多式联运模式}
+
+最后,我们评论全球机制如何共同构建多个数据模式的生成建模。 例如,这可能是一个同时生成图像和相应文字描述的模型. 两种模式作为两个州空间代表 $\gS_1, \gS_2$ (\eg, $\gS_1$ 是图像和 $\gS_2$ 多式联运模式将成为产品空间的遗传模式。 $\gS=\gS_1\times \gS_2$作为 $\gS$ 只是另一个州空间,而GM为任意州空间工作,我们可以像构建其他GM模型一样,简单地去研究它。 然而,对于概率路径有一个具体的构建,使我们能够重新利用或“再循环”为个别模式建立的全球机制模型。 例如,我们可以结合一个离散和连续的FM模型,建立一个联合文本图像模型。 这一具体建筑依赖于 \highlight{因素化的有条件概率路径}。我们已经看到一个简单的案例 这一点已经在 \cref{s:building_paths_with_factorized_velocities} 用于离散FM,其中因数化概率路径导致因数化速度。 这更普遍地适用于任意的方式。 虽然建筑相当简单和直观,但完全笼统地表达是技术性的。 我们指的是 \citep{holderrieth2024gm} 严格治疗 这一点的具体即时说明也体现在 \citep{campbell2024generative} 用于生产多模式蛋白质。 这突出表明,全球机制能够以有原则和严格的方式构建多式联运模式。
+
+
+
+
+
+
+\clearpage
+\section{与传播和其他扩散模型的关系}
+\label{s:relation_to_diffusion_models}
+在这一节中,我们最后讨论了非欧几里得空间的去诺化扩散模型(DDMs)和相关模型的关系. 我们主要侧重于构建扩散模型 \citep{song2021sde} 通过SDEs并解释如何将其放置在模型的FM/GM家族中. 在本节末尾,我们还讨论了从DDMs(`demoising models')中得到启发的其他模式模式,以及如何将其设定为全球机制模式。
+
+\subsection{时间公约}
+
+消音扩散模型和流匹配的第一个简单差异是时间参数化的不同. 这仅仅是一项公约,但对于避免混淆十分重要。 与FM不同,时间在扩散模型中倒置,范围从 $0$ 改为: $\infty$为了区分两个时间参数,让我们使用 $r$ 关于扩散模型和 $t$ FM时间会议。 然后我们有:
+
+
+\begin{myframe}
+\begin{align}
+&\text{\highlight{FM time} $t$: }\text{Noise}\equiv ``t=0", \text{Data} \equiv ``t=1"\\
+&\text{\highlight{Diffusion time} $r$: }\text{Noise}\equiv``r=+\infty", \text{Data} \equiv ``r= 0"\\
+&\text{\highlight{Reparameterization}: }r=k(t),\quad t=k^{-1}(r)
+\end{align}
+\end{myframe}
+地点 $k:(0,1]\to[0,+\infty)$ 是一些完全单调的减少 绘图与 $k(1)=0$ 和 $\lim_{t\too 0}k(t)=+\infty$.
+
+\subsection{前进进程对~概率路径}
+
+消除扩散模式的基本思想是: \emph{进程} 这破坏了数据分布。 我们将解释这如何与FM中使用的概率路径的具体构造相对应。 前进进程 $X_r$ 通过 SDE 定义
+\begin{align}
+\label{eq:forward_process}
+    \dd X_r = a_r(X_r)\dd r + g_r\dd W_r,\quad X_0\sim q
+\end{align}
+地点 $q$ 是数据分布, $W_r$ 是布朗式动议 $a:\R\times \R^d\to\R^d$ 速度场,也称为 \emph{漂移} 在SDEs背景下,以及 $g:\R\to\R_{\geq 0}$ a 扩散系数(参见 \cref{subsub:example_generators}) (中文(简体) ). 每个 SDE 定义一个条件概率路径和边际概率路径为 
+\begin{alignat}{2}
+\label{eq:sde_defines_prob_path}
+    &\tilde{p}_{r|0}(x|z) = \mathbb{P}[X_t=x|X_0=z],\qquad &&\tilde{p}_{r}(x)=\mathbb{P}[X_t=x]\\
+    &p_{t|1}(x|z)=\tilde{p}_{k(t)|0}(x|z),&& p_t(x)=\tilde{p}_{k(t)}(x)
+\end{alignat}
+在第二行中,我们把时间调整为FM时间参数化。 我们看见了 $p_{t|1}(x|z)$ 给出有条件的概率路径。 此外,前方过程的构建方式包括: $R\gg 0$,分配 $X_R$ 大约是一个高斯人。 因此,我们了解到:
+\begin{myframe}
+每个在扩散中的前进过程都定义了FM中使用的“验证”有条件概率路径, \ie,相应的边际路径介于数据分布之间 $q$ 和高斯人, $p$特别是:\\
+(1) \highlight{确定初始化 : }条件概率路径 $p_{t|1}(x|z)$ 对应于初始化时向前进程SDE的分布 $X_0=z$.\\
+(2) \highlight{数据初始化 : }边际概率路径 $p_{t}(x)$ 对应于初始化时前期进程的分布 $X_0\sim q$ 地点 $q$ 是数据分布。\\
+\end{myframe}
+扩散模型的一个重要要求是,可以计算有条件的概率。 $\tilde{p}_{r|0}(x|z)$ 以封闭的形式。 这强制执行与具有各自KFE分析解决方案的SDE合作(\ie福克-普朗克方程。 因此,在大多数文献中,前瞻进程被认为具有 \highlight{等离子漂移系数} \ie, $a_r(x)=a_rx$ 用于某些连续函数 $a:\R\to\R$ \citep{song2021sde,karras2022elucidating}。这个假设使我们能够表达有条件的分布。 $X_r$ 给定 $X_0=z\in\R^d$ 作为高斯分布 \citep{sarkka2019applied,song2021sde, karras2022elucidating}:
+\begin{alignat}{3}
+\label{e:diffusion_affine_gaussian_prob_path}
+&\tilde{p}_{r|0}(x|z) = \mathcal{N}\left(\tilde{\alpha}_rz,\tilde{\sigma}_r^2 I\right),\quad
+&&\tilde{\alpha}_r=\exp\parr{\int\limits_{0}^{r}a_w \dd w},\quad     &&\tilde{\sigma}_r^2=\tilde{\alpha}_r^2\int\limits_{0}^{r}\frac{g^2_w}{\tilde{\alpha}^2_w}dw\\
+\label{e:affine_path_diffusion}
+\Rightarrow \quad & p_{t|1}(x|z) = \mathcal{N}\left(\alpha_tz,\sigma_t^2 I\right)\quad &&\alpha_t = \tilde{\alpha}_{k(t)},\quad && \sigma_t = \tilde{\sigma}_{k(t)}
+\end{alignat}
+请注意,我们已经广泛讨论了这种概率路径。 \cref{subsubsec:gaussian_paths} 作为 \highlight{affine 高斯概率路径}, \ie,它们通过外缘条件流量构建(见 \cref{sec:affine_conditional_flows}):
+\begin{equation}%
+    \psi_t(x|x_1) = \alpha_t z + \sigma_t x,\quad z\sim q,\ x\sim \mathcal{N}(\alpha_0, \sigma_0^2 I).
+\end{equation}
+因此,我们可以看到:
+\begin{myframe}
+带有亲缘漂移系数的前进过程对应 \highlight{高斯概率路径} (见第三节) \eqref{subsubsec:gaussian_paths})定义 \cref{e:affine_path_diffusion}.
+\end{myframe}
+请注意,对于上述时间参数化中的扩散模型,没有限定时间 $r<+\infty$ 边际 $\tilde{p}_r(x)$ 确切地说是高斯人 
+
+\subsection{训练推广模式}
+我们现在讨论如何恢复扩散模型的训练算法,作为FM训练的特殊情况。 内 \cref{sec:affine_conditional_flows},我们讨论了如何用高斯概率路径参数化和训练FM模型的几个选项(见 \cref{thm:cm}) (中文(简体) ). 一个特别的选择是: \highlight{$x_0$- 预测} 神经网络 $x_{0|t}^\theta$ 受过训练以大致
+\begin{align*}
+    x_{0|t}^\theta \approx \mathbb{E}[X_0|X_t=x]
+\end{align*}
+通过以下训练算法
+\begin{align*}
+  \gL_{\CM}(\theta) &= \E_{t,Z\sim q, X_0\sim p}\|x_{0|t}^\theta(\underbrace{\alpha_t X_0 +\sigma_tZ}_{=X_t})-X_0\|^2 \\
+  &\overset{(i)}{=}\E_{t,Z\sim q, X_t\sim p_{t|1}(\cdot|Z)}\sigma_t^2\|s_t^\theta(X_t)-[-\frac{1}{\sigma_t^2}\parr{X_t -  \alpha_t Z}]\|^2\\
+  &\overset{(ii)}{=} \E_{t,Z\sim q, X_t\sim p_{t|1}(\cdot|Z)}\sigma_t^2\|s_t^\theta(X_t)-\nabla\log p_{t|1}(X_t|Z)\|^2,
+\end{align*}
+(一)我们通过 $s^\theta_t=-x_{0|t}^\theta/\sigma_t$ (二) 我们用过 \cref{e:score_cond}上述损失也称为 \highlight{取消分数比对} \citep{vincent2011connection} 并且是扩散模型训练的基本损失功能。 以 \cref{thm:cm}我们得到的最小化器 $\theta^*$ 完成这一点
+\begin{align}    \label{eq:marginal_score_to_denoiser}
+    s_t^{\theta^*}(x)=-\frac{1}{\sigma_t}\mathbb{E}[X_0|X_t=x]\overset{\eqref{e:score_x_0_identity}}{=}\nabla\log p_t(x),
+\end{align}
+\ie在最小的损失, $s^\theta_t$ 等于分数函数 $\nabla\log p_t(x)$ 边际概率路径。 因此,该网络 $s^\theta_t$ 也被称为分数网. 因此,我们可以概括如下:
+\begin{myframe}
+扩散模型的训练算法是: \highlight{等值单位} 训练特定的FM模式 $x_0$- 预测 具体地说,除了重新调整时间外,这与训练FM模型相同,该模型包括:\\
+(1) \highlight{概率路径 : }使用高斯概率路径,通过带亲缘漂移系数的 SDE 构建独立耦合($\alpha_t,\sigma_t$ 通过 \eqref{e:diffusion_affine_gaussian_prob_path}).\\
+(2) \highlight{分数参数化 :} 通过分数函数来修复边际速度场.
+\end{myframe}
+内 \cref{tab:conversion},我们列出了人们如何轻易地将分数网络转换成其他速度参数。 因此,不同的参数化在理论上是等同的,人们甚至可以在训练后互换参数化(参见: \cref{s:velocity_param}) (中文(简体) ). 但请注意,得分和 $x_0$ 预测参数化在时间上引入一个奇数 $t=0$ (近声.
+
+\subsection{取样}
+接着,我们讨论从扩散模型取样的问题,以及它与FM模型或全球机制模型取样的关系。
+
+\paragraph{与 ODE 决定性采样.} 如果我们认为扩散模型是一种FM模型,我们将从边际矢量场取样。 内 \eqref{e:u_t_score} 我们通过分数函数( 对于高斯路径) 表示边向量字段 : 
+\begin{align}
+    \label{eq:prob_flow_ODE_vector_field}
+    u_t(x)
+    =&
+    \frac{\dot{\alpha}_t}{\alpha_t}x - \brac{\dot{\sigma}_t\sigma_t - \sigma_t^2\frac{\dot{\alpha}_t}{\alpha_t}}\nabla\log p_t(x).
+\end{align}
+使用特定形式 \cref{e:diffusion_affine_gaussian_prob_path} (单位:千美元) $\alpha_t,\sigma_t$,可以得出相应的身份:
+\begin{align}
+    u_t(x)&=\dot{k}(t)\left[a_{t}x - \frac{g_{t}^2}{2}\nabla\log p_t(x)\right].
+\end{align}
+或者,插入上述内容 $u_t(x)$ 输入连续方程式,直接验证。 相应的代码代码为 $u_t$ 也被称为 \highlight{概率流程代码} \citep{song2021sde}: 
+\begin{align}
+    \dd X_t&=\dot{k}(t)\left[a_{t}X_t - \frac{g_{t}^2}{2}s_t^\theta(X_t)\right]\dd t,
+\end{align}
+我们所处之处  $s^\theta_t(x)=\nabla \log p_t(x)$ 作为学分函数。
+请注意,我们在此使用SDEs常见的ODE的标记,其原因在接下来变得清晰. 我们还注意到, \cref{eq:prob_flow_ODE_vector_field} 我们添加这个词 $\dot{k}(t)$ 比较 \citep{song2021sde} 因为时间调整。
+
+
+\paragraph{与 SDE 一起进行随机采样.} 内 \cref{subsec:gm_combining_models}我们推论到我们可以加入兰格文的动态
+\begin{align}
+\frac{1}{2}\beta_t^2\nabla\log p_t(x)dt + \beta_t dW_t
+\end{align}
+任何CTMP生成建模 我们将获得一个生成建模 遵循相同的概率路径。 我们可以把这个应用到概率流代码代码以获得一个产生概率路径的整个SDE家族 $p_t$:
+\begin{align}
+\label{eq:stochastic_sampling}
+dX_t &= \left(\dot{k}(t)\alpha_tX_t+\frac{\beta_t^2-\dot{k}(t)g_t^2}{2}\nabla\log p_{t}(X_t)\right)dt+\beta_tdW_t.\end{align}
+以上结果如下: \highlight{随机抽样} 扩散模型。 理论上说,上面的所有模型 都会导致每个模型的边缘 $\beta_t\geq 0$。这是一个数学上的事实, 有关基础 扭曲的过程。 在练习中,我们需要模拟 SDE
+\begin{align}
+\label{eq:stochastic_sampling_with_network}
+dX_t &= \left(\dot{k}(t)\alpha_tX_t+\frac{\beta_t^2-\dot{k}(t)g_t^2}{2}s_t^\theta(X_t)\right)dt+\beta_tdW_t\end{align}
+拥有训练有素的网络 $s_t^\theta$。我们有两个估计错误(\ie训练不完善 $s_t^\theta$)以及模拟错误(\ie(原始内容存档于2019-09-29)., 基础SDE的采样不完美. 因此,有一个最佳的未知噪音水平 $\beta_t$ (见 \eg, \citep[equation  (2.45)]{albergo2022building}可按经验确定 \citep{karras2022elucidating} 和理论上  \citep{ma2024sit}。 。 。
+
+
+
+
+
+
+
+因此,我们得到:
+\begin{myframe}
+\highlight{1. CODE取样: } 对于一个高斯源,独立耦合,修复 $\alpha_t,\sigma_t$  根据 \eqref{e:diffusion_affine_gaussian_prob_path},并得分参数化,从具有概率流ODE的扩散模型中取样与从FM模型中取样相同.\\
+\highlight{2. SDE取样: } 在同一条件下,从具有分层SDE取样的扩散模型中取样,相当于从全球机制模型中取样,该模型是通过下列方式界定的: \cref{eq:stochastic_sampling}.
+\end{myframe}
+\subsection{时间倒流和落后进程的作用}
+为了完成对扩散模型的讨论,我们讨论了时间倒转和落后过程在扩散模型中的作用。 鉴于时间反转的想法对于扩散模型具有多么的核心意义,一些读者似乎感到惊讶的是,FM系统并不需要。 因此,我们在此更详细地解释这一点。 具体来说,为了生成数据,扩散模型将训练作为学习框架。 \emph{向后进程} $\bar{X}_r$ 从 $0$ 改为: $R>0$ 这样 
+\begin{align}
+\label{eq:weak_time_reversal}
+    \bar{X}_r \overset{d}{=}& X_{R-r} \text{ for all }r\in [0,R]
+\end{align}
+地点 $\overset{d}{=}$ 表示分布平等。 一旦我们找到这样一个过程, 我们可以初始化 $\bar{X}_0\overset{d}{=}X_{R}$ 与高斯人并模拟获得 $\bar{X}_{R}\overset{d}{=}X_0\sim q$, \ie,数据分布样本 $q$如果 $X_{r}\sim \tilde{p}_r$ (\ie,这是边际概率路径,如: \cref{eq:sde_defines_prob_path}),则 \cref{eq:weak_time_reversal} 等于:
+\begin{align*}
+\label{eq:prob_path_time_reversal}
+\bar{X}_r \sim& \bar{p}_{r}\defe\tilde{p}_{R-r}\text{ for all }r\in [0,R].
+\end{align*}
+换句话说,我们想要一个有条理的过程 $\bar{X}_r$ 生成概率路径 $\bar{p}_r$但是,这正是我们在生成元匹配一般马尔可夫进程时试图做的事情(见 \cref{def:generates_ctmp}特别是流与流的匹配。 因此,我们得到:
+\begin{myframe}
+以下问题相当:\\
+(1) \highlight{反时边距 : }寻找一个SDE(resp.~ODE),用于与前方进程具有相同边际的后方进程——与扩散模型一样.\\
+(2) \highlight{生成概率路径 :} 查找生成由前进进程定义的概率路径的 SDE( resp.~ODE) 。\\
+(3) \highlight{解决 KFE :} 找到解决 Fokker-Planck 方程的 SDE( resp.~ODE) 。
+\end{myframe}
+对扩散模型的原始描述包括“完全”时间反转一个SDE \citep{anderson1982reverse}这是一个比我们使用的概念更强烈的概念, \ie,它要求跨时间点的联合分配相同
+\begin{align}
+\mathbb{P}[\bar{X}_{r_1}\in A_1,\dots,\bar{X}_{r_n}\in A_n]=\mathbb{P}[X_{R-r_1}\in A_1,\dots,X_{R-r_n}\in A_n]\\
+    \text{ for all }0\leq r_1,\dots, r_n, \text{ and } A_1,\dots,A_n\subset S\text{ measurable}.
+\end{align}
+如所示 \citet{anderson1982reverse},人们可以通过一个向后的过程获得一个时间倒转的满足上述条件,以具体选择 $\beta_t$ 输入 \cref{eq:stochastic_sampling} 然而,为了进行生成建模,我们经常只使用最后一点。 $X_1$ 马尔可夫进程\eg,作为生成的图像)并丢弃较早的时间点。 因此,马尔可夫进程是“真实的”时间倒转,还是只有同样的边际(如: \cref{eq:weak_time_reversal})对于许多应用无关紧要. 一个著名的例子是概率流 ODE. 概率流量 ODE 的 \emph{没有} 构成时间逆转的传播过程,即: \citep{anderson1982reverse} 但它跟随同样的边缘。 这说明,寻找“ true' time-versals”是一个更难解决的数学问题,但(往往)对于生成建模设计来说并非必要。 概率流 ODE是目前以低量神经网络评价进行取样的先进水平. \citep{karras2022elucidating}。这表明,“ true' 时间倒转” 可能比 Fokker- Planck 方程的其他解决方案带来不最佳的结果 \citep{ma2024sit}.
+
+\pagebreak
+\subsection{与其他脱欧模型的关系}
+在扩散模型的成功激励下,在将方法从扩散模型转化为其他状态空间方面取得了重大进展。 \citep{campbell2022continuous,campbell2024generative,de2022riemannian, huang2022riemannian, benton2022denoising}与扩散模型类似,它们构建了一个前向的马尔可夫过程,该过程发出数据噪声,然后对数据进行时间反转(\ie{\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}"不吵不闹" {\fn黑体\fs22\bord1\shad0\3aHBE\4aH00\fscx67\fscy66\2cHFFFFFF\3cH808080}我... 因此,我们非正式地提到“消除模式”等模式。 自然,人们可以问这些模式与全球机制的关系如何(见 \cref{sec:generatormatching}) (中文(简体) ). 简言之,这些“识别模型”与全球机制模型的关系与扩散模型与FM之间的关系相同: 
+\begin{myframe}
+一般说来,代名模型是 生成元匹配模型与\\
+(1) \highlight{时间会议: }他们使用传播时间公约 在时间 $0$ 对应数据。\\
+(2) \highlight{概率路径构建 : }概率路径是通过“前进”或“发出”过程构建的。\\
+(3) \highlight{解决 KFE : }KFE的一个特殊解决方案是通过前方过程的时间倒转找到的.
+\end{myframe}
+我们承认, \emph{非正式} 该规则可能有例外。 因此,我们提及对此类相关工作的深入和详细讨论(包括一份更完整的参考资料清单)。 \citep{holderrieth2024gm}.
+
+
+
+\clearpage
+\newpage
+\input{paper.bbl}
+
+\clearpage
+\newpage
+\beginappendix
+
+\section{补充证明}
+\label{a:proofs}
+
+
+\subsection{分散保护}
+\label{a:discrete_mass_conservation}
+
+\begin{myframe}
+   \begin{lemma}[具有速率条件的Kolmogoroc PMF解决方案]\label{lem:pmf_solutions}
+    考虑一个解决方案 $f_t(x)$ 到科尔莫戈罗夫方程式 \eqref{e:kolmogorov} 有初始条件 $f_0(x)=p(x)$时, $p$ 是一个PMF,  $u_t(y,x)$ 这是 $C([0,1])$ 及时 $t$ 并满足利率条件 \eqref{e:rate_conds}。接下来 $f_t(x)$ 是一个对所有人都是概率质量函数( PMF) $t\in [0,1]$.
+\end{lemma} 
+\end{myframe}
+\begin{proof}
+让 $f_t(x)$, $t\in[0,1]$,成为科尔莫戈罗夫方程的解决方案,其存在和独特性由 \cref{thm:linear_system_ode_existence_and_uniqueness}现在, $f_t(x)$ 如果且只有在符合以下条件时,是多功能元件库: 
+    \begin{equation}
+        f_t(x)\geq 0, \text{ and } \sum_x f_t(x)=1.
+    \end{equation}
+后一个条件通过对科尔莫戈罗夫方程的两侧进行总结来证明,以获得解决方案满足
+\begin{equation*}
+    \frac{\dd}{\dd t}\sum_x f_t(x) = \sum_x \sum_z u_t(x,z)p_t(z) = 0
+\end{equation*}
+第二次平等是由于 $\sum_y u_t(y,x)=0$ 在利率条件下。 从 $\sum_x f_0(x) = \sum_x p(x) = 1$ 我们得到了 $\sum_x f_t(x) \equiv 1$ 向所有人开放 $t\in [0,1]$。 。 。
+
+为了证明 $f_t(x)\geq 0$ 向所有人开放 $x\in \gS$ 我们将使用一个结果 在对流无变化的 动态系统组。 特别是,定理7.3.4 in \cite{pruss2010gemeinliche} 声称,只要 $f_0=p$ 满足这一条件(它确实满足)以及何时 $w(z)$ 位于这一限制的边界上, \ie, $w$ 是一个PMF,并且 $w(z)=0$ 给一些 $z\in \gS$,然后是非正性 内产物与外部正常的制约, \ie,  $\sum_{x,y} u_t(y,x) w(x) \delta(y,z) \geq 0 $ 意味着解决办法 $f_t(x)\geq 0$ 向所有人开放 $t\in[0,1]$ 和 $x\in \gS$让我们检查一下这个条件:
+\begin{equation*}
+    \sum_{x,y} u_t(y,x) w(x) \delta(y,z) = \sum_x u_t(z,x)w(x) = \sum_{x\ne z} u_t(z,x)w(x) \geq 0,
+\end{equation*}
+在第二个平等中,我们利用这一事实: $w(z)=0$ 在最后的不平等中,我们使用 比率条件 \eqref{e:rate_conds} 那个 $u_t(z,x)\geq 0$ (单位:千美元) $z\ne x$ 和 $w(y)\geq 0$ 向所有人开放 $y$.
+
+
+\end{proof}
+
+
+\begin{myframe}
+\begin{reptheorem}{thm:discrete_mass_conservation}[分散保护]
+让 $u_t(y,x)$ 进入 $C([0,1))$ 和 $p_t(x)$ a PMF 中 $C^1([0,1))$ 及时 $t$。然后,以下是等同的:
+    \begin{enumerate}
+        \item $p_t,u_t$ 满足 Kolmogorov 方程式 \eqref{e:kolmogorov} (单位:千美元) $t\in[0,1)$,以及 $u_t$ 满足费率条件 \eqref{e:rate_conds}.
+        \item $u_t$ 生成 $p_t$ 意为 \ref{def:generates_ctmc} (单位:千美元) $t\in[0,1)$.
+    \end{enumerate}
+\end{reptheorem}    
+\end{myframe}
+\begin{proof}
+让我们首先假设2。 在这种情况下,概率转换内核 $p_{t+h|t}(y|x)$ 满意 \eqref{e:ctmc_model},
+\begin{equation}\label{ae:transition_kernel}
+    p_{t+h|t}(y|x) = \delta(y,x) + hu_t(y,x) + o(h).
+\end{equation}
+通过表达边际 $p_t(y)$ 根据《完全可能性法》,我们获得
+\begin{equation}\label{e:total_prob}
+    p_{t+h}(y) = \sum_x p_{t+h|t}(y|x)\, p_t(x).
+\end{equation}
+通过插入 \eqref{ae:transition_kernel} 输入 \eqref{e:total_prob} 和重新安排,我们得到 
+\begin{align*}
+    \frac{p_{t+h}(y) - p_t(y)}{h} &= \sum_x u_t(y,x)p_t(x) + o(1),
+\end{align*}
+现在在哪里 $o(1)=o(h)/h\too 0$ 作为 $h\too 0$定义 $o(h)$。 。 。
+接受限制 $h\too 0$,我们得到的对 $(p_t,u_t)$ 满足科尔莫戈罗夫方程式 \eqref{e:kolmogorov}。 。 。
+接着,让我们证明 $u_t$ 满足费率条件 \eqref{e:rate_conds}。 。 。
+若为 $u_t(y,x)<0$ 给一些 $y\ne x$,它从 \eqref{ae:transition_kernel} 那个 $p_{t+h|t}(y|x)<0$ 小型 $h>0$,这与 $p_{t+h|t}$ 是一个概率内核。
+若为 $\sum_y u_t(y,x)=c\ne 0$,它从 \ref{ae:transition_kernel} 那个 $1=\sum_{x}p_{t+h|t}(y|x)=1 + hc + o(h)$,导致小 $h>0$。 。 。
+
+相反,假设条件1。
+也就是说,对 $(u_t,p_t)$ 满足科尔莫戈罗夫方程式 \eqref{e:kolmogorov} 有初始条件 $p_0=p$。 。 。
+以 \cref{thm:linear_system_ode_existence_and_uniqueness},让 $p_{s|t}(y|x)$ 成为科洛莫戈罗夫方程式的独特解决方案
+\begin{equation}
+    \frac{\dd}{\dd s}p_{s|t}(y|x) = \sum_z u_t(y,z) p_{s|t}(z|x),
+\end{equation}
+有初始条件 $p_{t|t}(y,x)=\delta(y,x)$时, $0\leq t \leq s < 1$ 和 $t$ 和 $y$ 恒定不变。
+以 \cref{lem:pmf_solutions}, $p_{s|t}(\cdot|x)$ 是一个PMF。
+术语 $\sum_x p_{s|t}(y|x)p(x)$ 也满足了科尔莫戈罗夫方程式,因为
+\begin{equation}\label{ea:semigroup}
+    \frac{\dd}{\dd t}\sum_x p_{s|t}(y|x)p(x) = \sum_x \brac{\sum_z u_t(y,z)p_{s|t}(z|x)}p(x) = \sum_z u_t(y,z) \brac{\sum_x p_{s|t}(z|x) p(x)},
+\end{equation}
+现在具备初始条件 $\sum_x p_{t|t}(y|x)p(x) = p(y)$。 。 。
+由于科尔莫戈罗夫方程解决方案的独特性(英语:Kolmogorov Equation).\cref{thm:linear_system_ode_existence_and_uniqueness}因此, $\sum_x p_{s|t}(y|x) p(x) = p_s(y)$根据需要。
+最后,过渡内核的半组属性, $\sum_z p_{s|r}(y|z) p_{r|t}(z|x) = p_{s|t}(y|x)$ (单位:千美元) $0\leq t\leq r\leq s < 1$,可以通过在 \ref{ea:semigroup} 与 $p_{r|t}$ 作为当时的初始条件 $r$最后,我们发现了一个过渡内核 $p_{t+h|t}$ 生成 $p_t$根据需要。  
+\end{proof}
+
+\subsection{移动边际化}
+\label{a:manifold_marginalization_trick}
+\begin{myframe}
+\begin{reptheorem}{thm:rfm_main}[移动边际化]
+假设 \ref{as:riemannian_p_t},如果 $u_t(x|x_1)$ 具有条件整合并生成条件概率路径 $p_t(\cdot|x_1)$ 然后是边际速度场 $u_t(\cdot)$ 生成边际概率路径 $p_t(\cdot)$.
+\end{reptheorem} 
+\end{myframe}
+\begin{proof} 
+为了证明 $u_t(\cdot)$ 生成 $p_t(\cdot)$我们将再次显示它们符合 大规模保护定理的条件。 先检查一下 $u_t(x)$ 和 $p_t(x)$ 满足连续方程式 \eqref{e:riemannian_continuity}: 
+\begin{align}\label{e:riemannian_marginal_trick_proof}
+\frac{\dd}{\dd t}p_t(x) &\,\overset{({i})}{=} \int_\gM \frac{\dd}{\dd t}p_{t|1}(x|x_1)q(x_1)\dd \vol_{x_1} \\ &\overset{({ii})}{=} -\int_\gM \divv_g\brac{u_t(x|x_1) p_{t|1}(x|x_1)} q(x_1) \dd \vol_{x_1}\\
+&\,\overset{({i})}{=} -\divv_g \int_\gM u_t(x|x_1) p_{t|1}(x|x_1)q(x_1) \dd \vol_{x_1}\\ 
+&\overset{({iii})}{=} -\divv_g\brac{u_t(x)p_t(x)},
+\end{align}
+在({i})中,我们切换了区分($\frac{\dd}{\dd t}$ 和 $\divv_g$以及Leibniz规则所证明的融合,以及以下事实: $p_{t|1}(x|x_1)$ 和 $u_t(x|x_1)$ 已经 $C^1$ 输入 $t,x$ 和 $q$ 已设定支持范围或 $\gM$ 是紧凑的。 在({ii})中,我们使用了这一事实: $u_t(\cdot|x_1)$ 生成 $p_{t|1}(\cdot|x_1)$ 和 \cref{thm:riemannian_continuity}在({iii})中,我们乘以和除以 $p_t(x)$ (按假设严格为正数)并使用公式 $u_t$ 输入 \eqref{e:riemanniam_u_t}最后, $u_t$ 通过使用与证明Lipschitz的相同论据,是不可调和的,也是当地性的。 \cref{thm:fm_main}.
+\end{proof}
+
+\subsection{KFE的常规性假设}
+\label{appendix:regularity_assumptions_list}
+我们注意到,假设5在相对薄弱的假设下是真实的,而且关于KFE的解决方案在以下几方面有多种不同的数学文献: $p_t$ 用于不同的设置。 然而,据我们所知,对于一般的状态空间和马尔可夫过程,没有规定规律性假设的已知结果,这就是为什么简单地在这里将其表述为一种假设. 对于机器学习从业者来说,这一假设适用于任何感兴趣的国家空间。 为了说明这一点,我们指出数学文献中显示独特性的丰富来源,其中列出了马尔可夫过程特定空间和类别的规律性假设:
+\begin{enumerate}
+\item 流量 $\mathbb{R}^d$ 和倍数: \citep[Mass conservation formula, page 15]{villani2009optimal}, \citep{diperna1989ordinary}, \citep{ambrosio2004transport}
+\item 传播到 $\mathbb{R}^d$ 和倍数: \citep[Diffusion theorem, page 16]{villani2009optimal}
+\item Ito- SDEs 常规在 $\mathbb{R}^d$: \citep[Theorem 1.3 and 1.4]{figalli2008existence}, \citep[Corollary 1.3]{kurtz2011equivalence}, \citep{bogachev2022fokker}
+\item discrete状态空格:这里,KFE是一个线性ODE,在假设系数是连续的假设下有一个独特的解决方案(参见: \cref{thm:discrete_mass_conservation}). 
+\end{enumerate}
+
+\end{document}
